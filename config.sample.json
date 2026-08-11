@@ -1,0 +1,52 @@
+{
+  "apps": [
+    {
+      "name": "My Ivy app (local Designer)",
+      "urlPatterns": [
+        "http://localhost:8081/designer/pro/my-app/*",
+        "http://localhost:8081/designer/faces/instances/my-app*"
+      ],
+      "flows": [
+        {
+          "name": "Start process — sample data",
+          "description": "Fills the first screen and continues to the next one.",
+          "steps": [
+            { "action": "waitFor", "selector": "form" },
+            { "action": "fill",   "selector": "[id$=':firstName']", "value": "Jane" },
+            { "action": "fill",   "selector": "[id$=':lastName']",  "value": "Doe" },
+            { "action": "fill",   "selector": "[id$=':email']",     "value": "jane.doe@example.com" },
+            { "action": "check",  "selector": "[id$=':acceptTerms']" },
+            { "action": "clickByText", "text": "Continue" },
+            { "action": "waitForNavigation" },
+            { "action": "waitFor", "selector": "form" }
+          ]
+        },
+        {
+          "name": "Fill current screen only",
+          "description": "Fills common fields on whatever screen is open, does not continue.",
+          "steps": [
+            { "action": "fill", "selector": "[id$=':firstName']", "value": "Jane", "optional": true },
+            { "action": "fill", "selector": "[id$=':lastName']",  "value": "Doe",  "optional": true },
+            { "action": "fill", "selector": "[id$=':email']",     "value": "jane.doe@example.com", "optional": true }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Example: another app",
+      "urlPatterns": [
+        "https://staging.example.com/*"
+      ],
+      "flows": [
+        {
+          "name": "Log in as test user",
+          "steps": [
+            { "action": "fill",  "selector": "#username", "value": "testuser" },
+            { "action": "fill",  "selector": "#password", "value": "CHANGE_ME" },
+            { "action": "click", "selector": "button[type='submit']" }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Runbook — Options</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 900px;
+      margin: 24px auto;
+      padding: 0 16px;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 18px; }
+    p.hint { font-size: 13px; color: #666; }
+    textarea {
+      width: 100%;
+      height: 480px;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      padding: 10px;
+      box-sizing: border-box;
+    }
+    .row { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+    button {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid #bbb;
+      background: #fff;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary { background: #2f6fdb; border-color: #2f6fdb; color: #fff; }
+    #msg { font-size: 13px; }
+    #msg.ok { color: #1c6b33; }
+    #msg.err { color: #a12622; }
+  </style>
+</head>
+<body>
+  <h1>Runbook — apps &amp; flows</h1>
+  <p class="hint">
+    Config is JSON: <code>apps[]</code> each with <code>name</code>, <code>urlPatterns[]</code>
+    (use <code>*</code> as wildcard) and <code>flows[]</code>. Each flow has <code>steps[]</code> with
+    <code>action</code> = fill | click | select | check | uncheck | waitFor | waitForNavigation | sleep | setText.
+    See README.md for the full schema.
+  </p>
+  <textarea id="editor" spellcheck="false"></textarea>
+  <div class="row">
+    <button class="primary" id="save">Save</button>
+    <button id="reset">Reset to sample</button>
+    <button id="export">Export</button>
+    <button id="import">Import</button>
+    <input type="file" id="importFile" accept=".json" style="display:none" />
+    <span id="msg"></span>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

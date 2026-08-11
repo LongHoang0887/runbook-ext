@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      width: 320px;
+      margin: 0;
+      padding: 12px;
+      background: #fafafa;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 14px; margin: 0 0 8px; }
+    .app { margin-bottom: 12px; }
+    .app-name { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 4px; }
+    button.flow {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      border: 1px solid #d0d0d0;
+      border-radius: 6px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.flow:hover { background: #f0f6ff; border-color: #7aa7e8; }
+    button.flow:disabled { opacity: 0.5; cursor: default; }
+    .flow-desc { font-size: 11px; color: #777; margin-top: 2px; }
+    #status {
+      font-size: 12px;
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      display: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    #status.running { display: block; background: #eef4ff; color: #23508f; }
+    #status.done { display: block; background: #e8f7ec; color: #1c6b33; }
+    #status.error { display: block; background: #fdecec; color: #a12622; }
+    .empty { font-size: 12px; color: #777; }
+    footer { margin-top: 10px; border-top: 1px solid #e5e5e5; padding-top: 8px; }
+    footer a { font-size: 12px; color: #3b6fc4; text-decoration: none; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Runbook</h1>
+  <div id="flows"><div class="empty">Loading…</div></div>
+  <div id="status"></div>
+  <footer><a id="openOptions">Edit flows / apps…</a></footer>
+  <script src="popup.js"></script>
+</body>
+</html>
