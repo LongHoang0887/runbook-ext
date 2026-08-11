@@ -37,7 +37,16 @@ async function ensureInjected(tabId) {
   try {
     await chrome.tabs.sendMessage(tabId, { type: 'runbook:ping' });
   } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    } catch (err) {
+      // Host access is optional and per-origin, so this is the expected failure when the
+      // user has not granted it — or when a flow navigated to an origin they have not.
+      throw new Error(
+        `No access to this page, so the step could not run. Open the Runbook popup and ` +
+        `allow access when prompted. (${err.message})`
+      );
+    }
   }
 }
 

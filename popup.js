@@ -68,7 +68,7 @@ async function init() {
         d.textContent = flow.description;
         btn.appendChild(d);
       }
-      btn.addEventListener('click', () => run(tab.id, appIndex, flowIndex));
+      btn.addEventListener('click', () => start(tab, appIndex, flowIndex));
       appDiv.appendChild(btn);
     });
 
@@ -80,6 +80,27 @@ async function init() {
   if (lastStatus?.tabId === tab.id && Date.now() - lastStatus.at < STALE_STATUS_MS) {
     renderStatus(lastStatus);
   }
+}
+
+// Host access is optional and granted per origin, so ask for this tab's origin before
+// running. chrome.permissions.request() only works from a user gesture in an extension page
+// — never from the service worker — and an awaited call before it can invalidate the
+// gesture, so this must be the first thing the click does. Chrome returns true without
+// prompting when the origin is already granted, so there is no need to check first.
+async function start(tab, appIndex, flowIndex) {
+  const origin = new URL(tab.url).origin + '/*';
+  let granted;
+  try {
+    granted = await chrome.permissions.request({ origins: [origin] });
+  } catch (e) {
+    setStatus('error', `Could not request access to ${new URL(tab.url).origin}: ${e.message}`);
+    return;
+  }
+  if (!granted) {
+    setStatus('error', `Runbook needs access to ${new URL(tab.url).origin} to run a flow there.`);
+    return;
+  }
+  run(tab.id, appIndex, flowIndex);
 }
 
 async function run(tabId, appIndex, flowIndex) {

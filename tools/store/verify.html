@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Runbook store assets — layout check</title>
+<style>
+  body { margin: 0; background: #555; font-family: -apple-system, sans-serif; }
+  .grid { display: grid; grid-template-columns: 576px 576px; gap: 10px; padding: 10px; }
+  .cell { position: relative; background: #fff; }
+  .cell iframe { border: 0; display: block; transform-origin: top left; }
+  .big iframe { width: 1280px; height: 800px; transform: scale(0.45); }
+  .big { width: 576px; height: 360px; overflow: hidden; }
+  .tile iframe { width: 440px; height: 280px; transform: scale(1); }
+  .tile { width: 440px; height: 280px; overflow: hidden; }
+  .lbl { position: absolute; left: 0; bottom: 0; background: #000c; color: #fff; font-size: 11px; padding: 2px 6px; z-index: 2; }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="cell big"><span class="lbl">shot1 1280x800</span><iframe src="shot1.html"></iframe></div>
+  <div class="cell big"><span class="lbl">shot2 1280x800</span><iframe src="shot2.html"></iframe></div>
+  <div class="cell big"><span class="lbl">shot3 1280x800</span><iframe src="shot3.html"></iframe></div>
+  <div class="cell tile"><span class="lbl">tile 440x280</span><iframe src="tile.html"></iframe></div>
+</div>
+</body>
+</html>
