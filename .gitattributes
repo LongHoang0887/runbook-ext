@@ -1,0 +1,21 @@
+# Files tracked in the repo that must NOT ship in the Chrome Web Store package.
+#
+# Build the upload with `git archive`, never `zip -r` of the working directory:
+#
+#   git archive --format=zip -o runbook-0.2.0.zip HEAD
+#
+# `zip -r` walks the filesystem and ignores .gitignore, so it sweeps in local
+# client flow configs (*.config.json) and .DS_Store. A store package is public —
+# anyone can download and unpack it — so anything bundled is published. Building
+# from `git archive` makes that class of leak impossible: untracked and ignored
+# files cannot be in the tree being archived.
+#
+# Everything not listed here is runtime and must stay. That includes
+# config.sample.json, which background.js and options.js fetch via
+# chrome.runtime.getURL() on first run to seed storage.
+
+/.gitignore     export-ignore
+/.gitattributes export-ignore
+/CLAUDE.md      export-ignore
+/tools/         export-ignore
+/store-assets/  export-ignore
