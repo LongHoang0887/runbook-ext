@@ -4,3 +4,4 @@
 # Local, environment-specific flow configs — keep out of this public repo
 *.config.json
 *.local.json
+*.zip
