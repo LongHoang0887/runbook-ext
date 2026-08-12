@@ -4,9 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Runbook is a Chrome Manifest V3 extension that replays multi-step form flows on configured web apps. It targets Axon Ivy / JSF / PrimeFaces process screens but works on any http/https page.
+Runbook is a Chrome Manifest V3 extension that replays multi-step form flows on configured web apps. It targets Axon Ivy / JSF / PrimeFaces process screens but works on any http/https page, Angular single-page apps included.
 
 There is **no build step, no bundler, no `package.json`, and no test framework**. The files ship as-is. Don't look for npm scripts.
+
+The extension itself lives entirely under `src/` (manifest, scripts, pages, icons, seed config); everything else at the root is docs and tooling (`README.md`, `tools/`, `store-assets/`). The store package is `git archive --format=zip -o runbook-<version>.zip HEAD:src` — see `.gitattributes`.
 
 ## Commands
 
@@ -16,23 +18,23 @@ There is **no build step, no bundler, no `package.json`, and no test framework**
 NODE=~/.asdf/installs/nodejs/22.22.0/bin/node
 
 # Only automated check available — run after editing any script
-for f in background.js content.js popup.js options.js editor-highlight.js flow-editor.js; do
+for f in src/background.js src/content.js src/popup.js src/options.js src/editor-highlight.js src/flow-editor.js; do
   $NODE --check "$f" || break
 done
 
 # Config files must stay valid JSON
-$NODE -e "JSON.parse(require('fs').readFileSync('config.sample.json','utf8'))"
+$NODE -e "JSON.parse(require('fs').readFileSync('src/config.sample.json','utf8'))"
 
 # Regenerate icons (concept 'b'; 'a' and 'c' are alternates kept in the script)
-python3 tools/icongen.py b icons
+python3 tools/icongen.py b src/icons
 
 # Preview options.html / popup.html while iterating on layout
-python3 -m http.server 8099 --bind 127.0.0.1   # then open http://localhost:8099/options.html
+python3 -m http.server 8099 --bind 127.0.0.1   # then open http://localhost:8099/src/options.html
 ```
 
 Both the http server and Chrome need to run **outside the sandbox** — binding a socket and Chrome's profile directory are both blocked inside it.
 
-Loading and reloading is manual: `chrome://extensions` → **Load unpacked** → this folder; press the reload icon on the card after any edit.
+Loading and reloading is manual: `chrome://extensions` → **Load unpacked** → the `src` folder (the manifest lives there, not at the repo root); press the reload icon on the card after any edit.
 
 **Verification without a test runner.** The established pattern is to exercise the real code in a page rather than reimplement it: serve the repo over localhost, `fetch()` the script, and evaluate it with a stubbed `chrome` object — e.g. `new Function('chrome', src + '; return runPicker;')(stub)` — then drive it with synthetic events and assert. Copy-pasting logic into a test harness causes drift; don't.
 
@@ -78,6 +80,10 @@ These are the rules the flows depend on; getting them wrong produces silent no-o
 - **PrimeFaces TabView keeps every tab's markup in the DOM at once.** A plain `waitFor` therefore returns instantly against the pre-ajax node, and the ajax response then replaces it — discarding anything written in between. Use `"visible": true`, which flips at exactly the moment the node is swapped.
 - `p:autoComplete` searches on keystrokes and clears itself on blur, so `fill` leaves it empty. Use `type` (no blur), then `click` the suggestion, e.g. `li.ui-autocomplete-item`.
 - `p:selectOneMenu`: `click` the `_label`, then `click` `[id$=':x_panel'] li[data-label='…']`. The panel is built lazily on first open.
+- Angular bindings pick `fill` up because `setNativeValue()` writes through the prototype `value` setter and dispatches bubbling `input`/`change`; the trailing `blur` marks the control touched, which is what surfaces validation messages.
+- **`waitForNavigation` waits for nothing in an SPA.** It watches the tab's load state, and a router `pushState` never leaves `complete` — so `waitForTabComplete()` takes its already-complete branch and resolves 300 ms later. For an Angular view change use `waitFor` on a node unique to the next view, with `"visible": true` when the outgoing view animates out.
+- Angular Material widgets are not native controls: `select` hard-fails on `mat-select` (`select target is not a <select>`). `click` the `mat-select`, then `clickByText` narrowed with `"selector": "mat-option"` — the default candidate set is buttons and links only, and the panel renders into `.cdk-overlay-container` at the end of `<body>`, not inline.
+- Material ids (`mat-input-3`) are index-based and shift with the form, the same trap as `j_id_2j`. Prefer `[formcontrolname='…']`.
 - `click` does **not** require visibility, so hidden-but-present elements are clickable. Only `clickByText` filters on visibility.
 
 ## Repo conventions

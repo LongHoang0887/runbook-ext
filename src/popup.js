@@ -2,6 +2,9 @@
 
 const flowsEl = document.getElementById('flows');
 const statusEl = document.getElementById('status');
+const stopEl = document.getElementById('stop');
+
+let currentTab = null;
 
 document.getElementById('openOptions').addEventListener('click', () => {
   chrome.runtime.openOptionsPage();
@@ -25,6 +28,7 @@ function renderStatus(s) {
   } else if (s.state === 'done') {
     setStatus('done', 'Done ✓');
   }
+  stopEl.classList.toggle('visible', s.state === 'running');
 }
 
 function send(msg) {
@@ -33,6 +37,7 @@ function send(msg) {
 
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  currentTab = tab;
   if (!tab?.url || !/^https?:/.test(tab.url)) {
     flowsEl.innerHTML = '<div class="empty">This page can’t be autofilled (not an http/https page).</div>';
     return;
@@ -42,9 +47,13 @@ async function init() {
 
   if (!matches?.length) {
     flowsEl.innerHTML =
-      '<div class="empty">No app configured for this URL.<br><br>Add a URL pattern for<br><code>' +
-      escapeHtml(tab.url) +
-      '</code><br>in the options page.</div>';
+      '<div class="empty">No app configured for this URL.<br><br><a id="setupSite">Set this site up →</a></div>';
+    // openOptionsPage() takes no parameters, so leave the origin in storage for the
+    // options page to pick up and prefill a new app with.
+    document.getElementById('setupSite').addEventListener('click', async () => {
+      await chrome.storage.local.set({ pendingSetup: new URL(tab.url).origin + '/*' });
+      chrome.runtime.openOptionsPage();
+    });
     return;
   }
 
@@ -120,18 +129,21 @@ async function run(tabId, appIndex, flowIndex) {
   document.querySelectorAll('button.flow').forEach((b) => (b.disabled = false));
 }
 
+stopEl.addEventListener('click', () => {
+  if (!currentTab) return;
+  stopEl.disabled = true; // the run loop confirms via a status broadcast
+  send({ type: 'runbook:cancelFlow', tabId: currentTab.id }).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type !== 'runbook:status') return;
+  // Runs started from the options page broadcast too — only show this tab's.
+  if (msg.tabId != null && msg.tabId !== currentTab?.id) return;
   renderStatus(msg);
   if (msg.state === 'error' || msg.state === 'done') {
+    stopEl.disabled = false;
     document.querySelectorAll('button.flow').forEach((b) => (b.disabled = false));
   }
 });
-
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
-}
 
 init();

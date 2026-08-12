@@ -20,6 +20,7 @@
       --accent-fg: #fff;
       --ok: #1c6b33;
       --err: #a12622;
+      --warn: #b45309;
       --code-bg: #eef1f5;
 
       --tok-key: #1f5199;
@@ -39,6 +40,7 @@
         --accent-fg: #11141a;
         --ok: #6cc287;
         --err: #ef8b86;
+        --warn: #e8b16a;
         --code-bg: #2a2e34;
 
         --tok-key: #86b6f0;
@@ -233,6 +235,10 @@
     }
     .op:hover { color: var(--accent); border-color: var(--accent); }
     .op:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .op.danger:hover { color: var(--err); border-color: var(--err); }
+
+    /* required-at-runtime field left empty */
+    .fld input.missing { border-color: var(--warn); }
 
     button.ghost {
       font: inherit;
@@ -324,6 +330,8 @@
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
     button.primary:hover { filter: brightness(1.08); color: var(--accent-fg); }
+    /* unsaved changes */
+    button.primary.dirty::after { content: " •"; }
     .spacer { flex: 1; }
 
     #msg { font-size: 13px; padding: 4px 8px; border-radius: 5px; }
@@ -354,11 +362,17 @@
         <dt><code>type</code></dt>
         <dd>Type character by character and never blur. For autocompletes that only search on keystrokes.</dd>
 
+        <dt><code>autoComplete</code></dt>
+        <dd>Type into a <code>p:autoComplete</code>, wait for the suggestions, click the first — or the one matching <code>pick</code>.</dd>
+
         <dt><code>setText</code></dt>
         <dd>For <code>contenteditable</code> and rich-text hosts.</dd>
 
         <dt><code>select</code></dt>
         <dd>Set a native <code>&lt;select&gt;</code> by option value.</dd>
+
+        <dt><code>selectOne</code></dt>
+        <dd>Pick a dropdown option by its visible <code>label</code> — opens a <code>p:selectOneMenu</code> and clicks the item, or sets a native <code>&lt;select&gt;</code> by option text.</dd>
 
         <dt><code>check</code> / <code>uncheck</code></dt>
         <dd>Click a checkbox or radio only if its state differs.</dd>
@@ -372,25 +386,42 @@
         <dt><code>radioByLabel</code></dt>
         <dd>Pick a radio by its <code>group</code> name and visible <code>label</code>.</dd>
 
+        <dt><code>hover</code></dt>
+        <dd>Move the mouse onto an element — for menus that open on hover.</dd>
+
+        <dt><code>pressKey</code></dt>
+        <dd>Send a key (<code>Enter</code>, <code>Escape</code>, …) to an element, or to the focused one. Reaches the app's key handlers, not native browser behaviour.</dd>
+
         <dt><code>waitFor</code></dt>
-        <dd>Wait for a selector. Add <code>"visible": true</code> to wait until it is actually rendered, not merely present in the DOM.</dd>
+        <dd>Wait for a selector. Add <code>"visible": true</code> to wait until it is actually rendered, or <code>"gone": true</code> to wait until it <em>disappears</em> (ajax spinners, blocking overlays).</dd>
 
         <dt><code>waitForNavigation</code></dt>
         <dd>Wait for the tab to finish loading, after a click that navigates.</dd>
 
+        <dt><code>expectText</code></dt>
+        <dd>Assert that text is on screen — in a specific element, or anywhere on the page. Fails the flow with expected-vs-found.</dd>
+
+        <dt><code>goto</code></dt>
+        <dd>Navigate the tab to a URL and wait for the load — as a first step, the flow can start from anywhere.</dd>
+
         <dt><code>sleep</code></dt>
         <dd>Fixed pause, in <code>ms</code>.</dd>
+
+        <dt><code>runFlow</code></dt>
+        <dd>Run another flow of this app by name (e.g. a shared <code>Login</code>), then continue.</dd>
       </dl>
       <p class="note">
         Any step also accepts <code>timeoutMs</code>, and <code>optional: true</code> to skip it
-        when the element is missing instead of failing the flow. See the README for selector tips.
+        when the element is missing instead of failing the flow. Text values may use
+        <code>{{rand}}</code> (one random string per run) and <code>{{today+3}}</code> or
+        <code>{{today:dd.MM.yyyy}}</code>, resolved when the flow runs. See the README for selector tips.
       </p>
     </details>
   </header>
 
   <nav class="tabs" role="tablist">
-    <button id="tabForm" class="tab" type="button" role="tab" aria-selected="true">Editor</button>
-    <button id="tabJson" class="tab" type="button" role="tab" aria-selected="false">JSON</button>
+    <button id="tabForm" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panelForm">Editor</button>
+    <button id="tabJson" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panelJson">JSON</button>
   </nav>
 
   <section id="panelForm" role="tabpanel" aria-label="Form editor"></section>
@@ -409,7 +440,7 @@
     <button id="export">Export</button>
     <button id="import">Import</button>
     <input type="file" id="importFile" accept=".json" style="display:none" />
-    <span id="msg"></span>
+    <span id="msg" role="status" aria-live="polite"></span>
     <span class="spacer"></span>
   </div>
   <script src="editor-highlight.js"></script>

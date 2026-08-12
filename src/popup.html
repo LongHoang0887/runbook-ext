@@ -82,6 +82,23 @@
     #status.done    { display: block; color: var(--ok);   background: color-mix(in srgb, var(--ok) 14%, transparent); }
     #status.error   { display: block; color: var(--err);  background: color-mix(in srgb, var(--err) 14%, transparent); }
     .empty { font-size: 12px; color: var(--muted); }
+    .empty a { color: var(--accent); text-decoration: none; cursor: pointer; }
+    .empty a:hover { text-decoration: underline; }
+    #stop {
+      display: none;
+      margin-top: 6px;
+      font-family: inherit;
+      font-size: 12px;
+      padding: 4px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--panel);
+      color: var(--err);
+      cursor: pointer;
+    }
+    #stop:hover { border-color: var(--err); }
+    #stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    #stop.visible { display: inline-block; }
     footer { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 8px; }
     footer a { font-size: 12px; color: var(--accent); text-decoration: none; cursor: pointer; }
     footer a:hover { text-decoration: underline; }
@@ -91,7 +108,8 @@
 <body>
   <h1>Runbook</h1>
   <div id="flows"><div class="empty">Loading…</div></div>
-  <div id="status"></div>
+  <div id="status" role="status" aria-live="polite"></div>
+  <button id="stop" type="button">Stop</button>
   <footer><a id="openOptions">Edit flows / apps…</a></footer>
   <script src="popup.js"></script>
 </body>

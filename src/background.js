@@ -172,14 +172,34 @@ function runPicker() {
     tip.style.cssText =
       'position:fixed;z-index:2147483647;pointer-events:none;background:#12305e;color:#fff;' +
       'font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:4px 7px;border-radius:4px;' +
-      'max-width:70vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
-      'box-shadow:0 2px 8px rgba(0,0,0,.3);';
-    tip.textContent = 'Click an element — Esc to cancel';
+      'max-width:70vw;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+    const tipSel = document.createElement('div');
+    tipSel.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    tipSel.textContent = 'Hover an element — Esc to cancel';
+    const tipHint = document.createElement('div');
+    tipHint.style.cssText = 'opacity:.75;font-size:10px;margin-top:2px;white-space:nowrap;';
+    tip.append(tipSel, tipHint);
     const prevCursor = document.documentElement.style.cursor;
     document.documentElement.style.cursor = 'crosshair';
     document.documentElement.append(box, tip);
 
     let current = null;
+    let chain = []; // hovered leaf first, then its ancestors
+    let idx = 0; // position of `current` within `chain`
+
+    // Composite widgets (PrimeFaces buttons, selectOneMenus, …) put the pointer on a
+    // decorative leaf span. Snap to the nearest self-or-ancestor that either yields a
+    // stable attribute-based selector or is a native control — but only two levels up,
+    // so table cells don't snap to the whole table. ↑/↓ let the user adjust further.
+    function snap() {
+      for (let i = 0; i < chain.length && i < 3; i++) {
+        const el = chain[i];
+        const list = candidates(el);
+        if (list.slice(0, -1).some((s) => unique(s, el))) return i;
+        if (/^(INPUT|SELECT|TEXTAREA|BUTTON|A|LABEL)$/.test(el.tagName)) return i;
+      }
+      return 0;
+    }
 
     function place(el) {
       const r = el.getBoundingClientRect();
@@ -187,7 +207,11 @@ function runPicker() {
       box.style.top = r.top + 'px';
       box.style.width = r.width + 'px';
       box.style.height = r.height + 'px';
-      tip.textContent = best(el);
+      const sel = best(el);
+      const ok = unique(sel, el);
+      tipSel.textContent = (ok ? '' : '⚠ not unique  ') + sel;
+      tip.style.background = ok ? '#12305e' : '#7a4712';
+      tipHint.textContent = `<${el.tagName.toLowerCase()}>  ·  ↑ parent  ↓ child  ·  click/Enter select  ·  Esc cancel`;
       const below = r.bottom + 6;
       tip.style.left = Math.max(4, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
       tip.style.top = (below + tip.offsetHeight > window.innerHeight ? Math.max(4, r.top - tip.offsetHeight - 6) : below) + 'px';
@@ -197,8 +221,15 @@ function runPicker() {
       // the overlay is pointer-events:none, so the real element is still the event target
       const el = e.target;
       if (!el || el === box || el === tip || el.nodeType !== 1) return;
-      current = el;
-      place(el);
+      if (chain[0] === el) return; // same leaf — keep any ↑/↓ adjustment
+      chain = [];
+      for (let n = el; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement && chain.length < 12; n = n.parentElement) {
+        chain.push(n);
+      }
+      if (!chain.length) return;
+      idx = snap();
+      current = chain[idx];
+      place(current);
     }
 
     function cleanup() {
@@ -212,22 +243,41 @@ function runPicker() {
       removeEventListener('scroll', onScroll, true);
     }
 
-    function onClick(e) {
-      // swallow it so the page does not act on the pick
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const el = current || e.target;
+    function confirm(el) {
       const selector = best(el);
       cleanup();
       resolve({ ok: true, selector, tag: el.tagName.toLowerCase() });
     }
 
-    function onKey(e) {
-      if (e.key !== 'Escape') return;
+    function onClick(e) {
+      // swallow it so the page does not act on the pick
       e.preventDefault();
       e.stopImmediatePropagation();
-      cleanup();
-      resolve({ ok: false, cancelled: true });
+      confirm(current || e.target);
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cleanup();
+        resolve({ ok: false, cancelled: true });
+        return;
+      }
+      if (e.key === 'Enter' && current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        confirm(current);
+        return;
+      }
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && chain.length) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.key === 'ArrowUp' && idx < chain.length - 1) idx++;
+        else if (e.key === 'ArrowDown' && idx > 0) idx--;
+        current = chain[idx];
+        place(current);
+      }
     }
 
     function onScroll() {
@@ -241,11 +291,15 @@ function runPicker() {
   });
 }
 
-async function pickElement(urlPatterns, fromTabId) {
+async function findAppTab(urlPatterns) {
   const tabs = await chrome.tabs.query({});
-  const target = tabs.find(
+  return tabs.find(
     (t) => t.url && /^https?:/.test(t.url) && (urlPatterns || []).some((p) => patternToRegex(p).test(t.url))
   );
+}
+
+async function pickElement(urlPatterns, fromTabId) {
+  const target = await findAppTab(urlPatterns);
   if (!target) {
     return {
       ok: false,
@@ -290,6 +344,59 @@ async function pickElement(urlPatterns, fromTabId) {
 // ---------- flow runner ----------
 
 const runningTabs = new Set();
+const cancelledTabs = new Set(); // tabs whose running flow should stop before its next step
+
+// Inline `runFlow` steps by flow name, so login/setup flows are written once and reused.
+// Depth-limited and cycle-checked; the runner then sees one flat list, which also keeps
+// the "step i of n" progress accurate.
+function expandSteps(steps, flows, stack = []) {
+  const out = [];
+  for (const step of steps || []) {
+    if (step?.action !== 'runFlow') {
+      out.push(step);
+      continue;
+    }
+    const name = step.flow;
+    if (stack.includes(name)) throw new Error(`runFlow cycle: ${[...stack, name].join(' → ')}`);
+    if (stack.length >= 3) throw new Error('runFlow nested deeper than 3 levels');
+    const sub = (flows || []).find((f) => f.name === name);
+    if (!sub) throw new Error(`runFlow: no flow named "${name}" in this app`);
+    out.push(...expandSteps(sub.steps, flows, [...stack, name]));
+  }
+  return out;
+}
+
+// {{rand}} and {{today±N[:format]}} in step strings, resolved once per run — the same
+// {{rand}} in a fill and a later expectText refers to the same value.
+function templateContext() {
+  return { rand: Math.random().toString(36).slice(2, 8) };
+}
+
+function formatDate(d, fmt) {
+  const p = (n) => String(n).padStart(2, '0');
+  return fmt.replace(/yyyy/g, String(d.getFullYear())).replace(/MM/g, p(d.getMonth() + 1)).replace(/dd/g, p(d.getDate()));
+}
+
+function applyTemplates(step, ctx) {
+  const out = {};
+  for (const [k, v] of Object.entries(step)) {
+    out[k] =
+      k !== 'action' && typeof v === 'string'
+        ? v.replace(/\{\{(.+?)\}\}/g, (whole, expr) => {
+            expr = expr.trim();
+            if (expr === 'rand') return ctx.rand;
+            const m = /^today([+-]\d+)?(?::(.+))?$/.exec(expr);
+            if (m) {
+              const d = new Date();
+              if (m[1]) d.setDate(d.getDate() + Number(m[1]));
+              return formatDate(d, m[2] || 'yyyy-MM-dd');
+            }
+            return whole; // unknown token — leave it visible rather than eat it
+          })
+        : v;
+  }
+  return out;
+}
 
 function report(status) {
   // Persist as well as broadcast: the popup is destroyed as soon as it loses focus, so
@@ -301,21 +408,80 @@ function report(status) {
 }
 
 async function runFlow(tabId, appIndex, flowIndex) {
+  const config = await getConfig();
+  const app = config.apps?.[appIndex];
+  const flow = app?.flows?.[flowIndex];
+  if (!flow) return { ok: false, error: 'Flow not found — config changed?' };
+  let steps;
+  try {
+    steps = expandSteps(flow.steps || [], app.flows);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+  return guardedRun(tabId, steps);
+}
+
+// Run a flow in whichever open tab matches the app's URL patterns — the options page's
+// "Run" button. The flow object comes from the caller, so unsaved edits run as edited;
+// `flows` is the app's full list, for resolving runFlow steps against the edited state.
+async function runFlowInApp(urlPatterns, flow, flows) {
+  let steps;
+  try {
+    steps = expandSteps(flow?.steps || [], flows);
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+  const target = await findAppTab(urlPatterns);
+  if (!target) {
+    return {
+      ok: false,
+      error: "No open tab matches this app's URL patterns. Open the app in a tab, then run again.",
+    };
+  }
+  const origin = new URL(target.url).origin;
+  if (!(await chrome.permissions.contains({ origins: [origin + '/*'] }))) {
+    return { ok: false, error: `Runbook has no access to ${origin}. Allow it when prompted, then run again.` };
+  }
+  // Bring the app forward so the user can watch the flow run.
+  await chrome.tabs.update(target.id, { active: true });
+  if (target.windowId != null) {
+    try {
+      await chrome.windows.update(target.windowId, { focused: true });
+    } catch {
+      /* window may be gone; the tab update above is what matters */
+    }
+  }
+  return guardedRun(target.id, steps);
+}
+
+async function guardedRun(tabId, steps) {
   if (runningTabs.has(tabId)) {
     return { ok: false, error: 'A flow is already running in this tab.' };
   }
   runningTabs.add(tabId);
+  const tpl = templateContext();
   try {
-    const config = await getConfig();
-    const flow = config.apps?.[appIndex]?.flows?.[flowIndex];
-    if (!flow) return { ok: false, error: 'Flow not found — config changed?' };
-
-    const steps = flow.steps || [];
     for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
+      if (cancelledTabs.has(tabId)) {
+        const error = 'Stopped.';
+        report({ tabId, stepIndex: i, total: steps.length, state: 'error', error });
+        return { ok: false, error };
+      }
+      const step = applyTemplates(steps[i], tpl);
       report({ tabId, stepIndex: i, total: steps.length, step, state: 'running' });
 
       if (step.action === 'waitForNavigation') {
+        await waitForTabComplete(tabId, step.timeoutMs);
+        continue;
+      }
+
+      if (step.action === 'goto') {
+        if (!/^https?:/.test(step.url || '')) {
+          const error = `Step ${i + 1} (goto): needs an http(s) url`;
+          report({ tabId, stepIndex: i, total: steps.length, state: 'error', error });
+          return { ok: false, error };
+        }
+        await chrome.tabs.update(tabId, { url: step.url });
         await waitForTabComplete(tabId, step.timeoutMs);
         continue;
       }
@@ -349,6 +515,7 @@ async function runFlow(tabId, appIndex, flowIndex) {
     return { ok: false, error };
   } finally {
     runningTabs.delete(tabId);
+    cancelledTabs.delete(tabId);
   }
 }
 
@@ -374,6 +541,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       case 'runbook:runFlow':
         sendResponse(await runFlow(msg.tabId, msg.appIndex, msg.flowIndex));
+        break;
+      case 'runbook:runFlowInApp':
+        sendResponse(await runFlowInApp(msg.urlPatterns, msg.flow, msg.flows));
+        break;
+      case 'runbook:cancelFlow':
+        if (msg.tabId != null && runningTabs.has(msg.tabId)) cancelledTabs.add(msg.tabId);
+        sendResponse({ ok: true });
         break;
       default:
         return; // not ours; no response

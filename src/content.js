@@ -84,6 +84,20 @@
     );
   }
 
+  // Keystroke-driven input for widgets that only react to key events (p:autoComplete).
+  // Never blurs — forceSelection wipes the value on blur before a suggestion is picked.
+  async function typeInto(el, value) {
+    el.focus();
+    setNativeValue(el, '');
+    for (const ch of String(value ?? '')) {
+      setNativeValue(el, el.value + ch);
+      el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ch }));
+      el.dispatchEvent(new KeyboardEvent('keypress', { bubbles: true, key: ch }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ch }));
+      await sleep(30);
+    }
+  }
+
   async function executeStep(step) {
     const timeout = step.timeoutMs;
 
@@ -94,6 +108,16 @@
       }
 
       case 'waitFor': {
+        // `gone: true` inverts the wait: until nothing (visible) matches any more.
+        // For ajax overlays and spinners (.ui-blockui) that a plain sleep only guesses at.
+        if (step.gone) {
+          const cleared = await pollFor(() => {
+            const found = document.querySelector(step.selector);
+            return !found || (step.visible && !isVisible(found)) ? true : null;
+          }, timeout);
+          if (!cleared) return { ok: false, error: `waitFor gone timed out: ${step.selector}` };
+          return { ok: true };
+        }
         // `visible: true` waits for the element to be rendered, not merely present.
         // Needed when a framework keeps every tab/panel in the DOM at once (PrimeFaces
         // TabView): existence is true from the start, so it proves nothing, and an ajax
@@ -118,20 +142,32 @@
       }
 
       case 'type': {
-        // Like 'fill' but keystroke-driven, for widgets that only search on keyup
-        // (p:autoComplete). Deliberately never blurs — forceSelection wipes the
-        // value on blur when no suggestion has been picked yet.
         const el = await waitForSelector(step.selector, timeout);
         if (!el) return missing(step);
-        el.focus();
-        setNativeValue(el, '');
-        for (const ch of String(step.value ?? '')) {
-          setNativeValue(el, el.value + ch);
-          el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: ch }));
-          el.dispatchEvent(new KeyboardEvent('keypress', { bubbles: true, key: ch }));
-          el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: ch }));
-          await sleep(30);
+        await typeInto(el, step.value);
+        return { ok: true };
+      }
+
+      case 'autoComplete': {
+        // The whole p:autoComplete recipe in one step: type (no blur), wait for the
+        // suggestion list, click the first suggestion — or the one matching `pick`.
+        const el = await waitForSelector(step.selector, timeout);
+        if (!el) return missing(step);
+        await typeInto(el, step.value);
+        const wanted = normText(step.pick);
+        const item = await pollFor(() => {
+          const items = [...document.querySelectorAll('li.ui-autocomplete-item')].filter(isVisible);
+          if (!wanted) return items[0] || null;
+          return items.find((li) => normText(li.textContent).includes(wanted)) || null;
+        }, timeout);
+        if (!item) {
+          if (step.optional) return { ok: true, skipped: true };
+          return {
+            ok: false,
+            error: `No suggestion${step.pick ? ` "${step.pick}"` : ''} appeared for: ${step.value}`,
+          };
         }
+        clickEl(item);
         return { ok: true };
       }
 
@@ -144,6 +180,39 @@
           return { ok: true };
         }
         return { ok: false, error: `select target is not a <select>: ${step.selector}` };
+      }
+
+      case 'selectOne': {
+        // The p:selectOneMenu recipe in one step: open the widget, click the item by
+        // its label. Also handles a native <select> by option text, so one action
+        // covers both kinds of dropdown.
+        const root = await waitForSelector(step.selector, timeout);
+        if (!root) return missing(step);
+        const wanted = normText(step.label);
+        if (root instanceof HTMLSelectElement) {
+          const opt = [...root.options].find((o) => normText(o.textContent) === wanted);
+          if (!opt) {
+            if (step.optional) return { ok: true, skipped: true };
+            return { ok: false, error: `No option "${step.label}" in: ${step.selector}` };
+          }
+          root.value = opt.value;
+          root.dispatchEvent(new Event('change', { bubbles: true }));
+          return { ok: true };
+        }
+        clickEl(root); // the panel is built lazily on first open
+        const item = await pollFor(() => {
+          for (const li of document.querySelectorAll('.ui-selectonemenu-panel li')) {
+            if (!isVisible(li)) continue;
+            if (normText(li.getAttribute('data-label')) === wanted || normText(li.textContent) === wanted) return li;
+          }
+          return null;
+        }, timeout);
+        if (!item) {
+          if (step.optional) return { ok: true, skipped: true };
+          return { ok: false, error: `No option "${step.label}" in: ${step.selector}` };
+        }
+        clickEl(item);
+        return { ok: true };
       }
 
       case 'check':
@@ -189,6 +258,62 @@
         }
         clickEl(label);
         return { ok: true };
+      }
+
+      case 'hover': {
+        // For menus that open on mouseenter (PrimeFaces menubar, tiered menus).
+        const el = await waitForSelector(step.selector, timeout);
+        if (!el) return missing(step);
+        el.scrollIntoView({ block: 'center' });
+        fireMouse(el, 'mouseover');
+        fireMouse(el, 'mouseenter');
+        fireMouse(el, 'mousemove');
+        return { ok: true };
+      }
+
+      case 'pressKey': {
+        // Synthetic keys reach the app's own handlers (JSF/Angular listeners), not
+        // native browser behaviour — an untrusted Enter won't submit a form by itself.
+        const el = step.selector
+          ? await waitForSelector(step.selector, timeout)
+          : document.activeElement || document.body;
+        if (!el) return missing(step);
+        const opts = { bubbles: true, cancelable: true, key: String(step.key || 'Enter') };
+        el.dispatchEvent(new KeyboardEvent('keydown', opts));
+        el.dispatchEvent(new KeyboardEvent('keypress', opts));
+        el.dispatchEvent(new KeyboardEvent('keyup', opts));
+        return { ok: true };
+      }
+
+      case 'expectText': {
+        // Assertion step: fail the flow if the expected text is not on screen.
+        const wanted = normText(step.text);
+        if (!step.selector) {
+          const hit = await pollFor(
+            () => (normText(document.body.innerText).includes(wanted) ? true : null),
+            timeout
+          );
+          if (hit) return { ok: true };
+          if (step.optional) return { ok: true, skipped: true };
+          return { ok: false, error: `Text not found on page: ${step.text}` };
+        }
+        let last = null;
+        const hit = await pollFor(() => {
+          const n = document.querySelector(step.selector);
+          if (!n) return null;
+          last = n.textContent;
+          const t = normText(last);
+          return (step.match === 'contains' ? t.includes(wanted) : t === wanted) ? n : null;
+        }, timeout);
+        if (hit) return { ok: true };
+        if (step.optional) return { ok: true, skipped: true };
+        return {
+          ok: false,
+          error:
+            last == null
+              ? `Element not found: ${step.selector}`
+              : `Expected "${step.text}", found "${String(last).replace(/\s+/g, ' ').trim().slice(0, 120)}"`,
+        };
       }
 
       case 'setText': {

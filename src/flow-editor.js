@@ -21,26 +21,39 @@
   const num = (key, label, ph) => ({ key, label, type: 'number', ph: ph || '' });
   const bool = (key, label) => ({ key, label, type: 'bool' });
   const enm = (key, label, options) => ({ key, label, type: 'enum', options });
+  // Required at run time — leaving it empty gets an amber outline, not a hard block.
+  const req = (f) => Object.assign(f, { req: true });
 
-  const selectorField = () => txt('selector', 'Selector', "[id$=':firstName']");
+  const selectorField = () => req(txt('selector', 'Selector', "[id$=':firstName']"));
 
   const SPEC = {
     fill: [selectorField(), txt('value', 'Value')],
     type: [selectorField(), txt('value', 'Value')],
+    autoComplete: [selectorField(), req(txt('value', 'Type', 'Zur')), txt('pick', 'Pick suggestion', 'first match')],
     setText: [selectorField(), txt('value', 'Value')],
     select: [selectorField(), txt('value', 'Option value')],
+    selectOne: [selectorField(), req(txt('label', 'Option label', 'Switzerland'))],
     click: [selectorField()],
     check: [selectorField()],
     uncheck: [selectorField()],
     clickByText: [
-      txt('text', 'Visible text', 'Continue'),
+      req(txt('text', 'Visible text', 'Continue')),
       txt('selector', 'Narrow to', 'optional'),
       enm('match', 'Match', [['', 'exact'], ['contains', 'contains']]),
     ],
-    radioByLabel: [txt('group', 'Radio group', 'acceptSelectOneRadio'), txt('label', 'Label', 'Yes')],
-    waitFor: [selectorField(), bool('visible', 'Only once rendered')],
+    radioByLabel: [req(txt('group', 'Radio group', 'acceptSelectOneRadio')), req(txt('label', 'Label', 'Yes'))],
+    hover: [selectorField()],
+    pressKey: [txt('selector', 'Selector', 'optional — focused element'), req(txt('key', 'Key', 'Enter'))],
+    waitFor: [selectorField(), bool('visible', 'Only once rendered'), bool('gone', 'Until it disappears')],
     waitForNavigation: [],
-    sleep: [num('ms', 'Milliseconds', '800')],
+    expectText: [
+      req(txt('text', 'Expected text', 'Done')),
+      txt('selector', 'In element', 'optional — whole page'),
+      enm('match', 'Match', [['', 'exact'], ['contains', 'contains']]),
+    ],
+    goto: [req(txt('url', 'URL', 'http://localhost:8081/app/start'))],
+    sleep: [req(num('ms', 'Milliseconds', '800'))],
+    runFlow: [req(txt('flow', 'Flow name', 'Login'))],
   };
   const COMMON = [num('timeoutMs', 'Timeout ms', '5000'), bool('optional', 'Skip if missing')];
   const ACTIONS = Object.keys(SPEC);
@@ -67,8 +80,8 @@
     return n;
   }
 
-  const iconBtn = (label, title, onclick) =>
-    h('button', { class: 'op', type: 'button', title, 'aria-label': title, text: label, onclick });
+  const iconBtn = (label, title, onclick, cls = 'op') =>
+    h('button', { class: cls, type: 'button', title, 'aria-label': title, text: label, onclick });
 
   // Empty means "not set" — keep it out of the JSON entirely rather than emitting "" or false.
   function setVal(obj, key, v) {
@@ -151,6 +164,57 @@
     say('ok', `Picked ${res.tag ? '<' + res.tag + '>' : 'element'} → ${res.selector}`);
   }
 
+  // ---------- run from the editor ----------
+
+  // Runs the flow as it currently stands in the form, saved or not. Same gesture rule as
+  // pickInto: chrome.permissions.request() must be the first await in the click.
+  let running = false;
+  async function runCurrentFlow() {
+    const app = currentApp();
+    const flow = currentFlow();
+    if (!flow || running) return;
+    const origins = originPatterns(app);
+    if (!origins.length) {
+      say('err', 'Add an http(s) URL pattern for this app first — Run needs to know which site to use.');
+      return;
+    }
+    let granted;
+    try {
+      granted = await chrome.permissions.request({ origins });
+    } catch (e) {
+      say('err', `Could not request access: ${e.message}`);
+      return;
+    }
+    if (!granted) {
+      say('err', 'Runbook needs access to the app to run the flow there.');
+      return;
+    }
+    running = true;
+    say('ok', 'Running…');
+    let res;
+    try {
+      res = await chrome.runtime.sendMessage({
+        type: 'runbook:runFlowInApp',
+        urlPatterns: app.urlPatterns || [],
+        flow: JSON.parse(JSON.stringify(flow)),
+        flows: JSON.parse(JSON.stringify(app.flows || [])), // for resolving runFlow steps
+      });
+    } finally {
+      running = false;
+    }
+    if (res?.ok) say('ok', 'Flow finished ✓');
+    else say('err', res?.error || 'Flow failed.');
+  }
+
+  // Step-by-step progress for a run this page started. Guarded so the page still loads
+  // over plain http during layout previews (no chrome.*).
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((m) => {
+      if (!running || m?.type !== 'runbook:status' || m.state !== 'running') return;
+      say('ok', `Step ${m.stepIndex + 1}/${m.total}: ${m.step.action} ${m.step.selector || ''}`);
+    });
+  }
+
   let uid = 0;
   function fieldNode(step, f) {
     const id = 'fld' + ++uid;
@@ -185,11 +249,19 @@
         spellcheck: 'false',
       });
       input.value = step[f.key] ?? '';
+      const markMissing = () => {
+        if (!f.req) return;
+        const missing = String(input.value).trim() === '';
+        input.classList.toggle('missing', missing);
+        input.title = missing ? 'Required — the step will fail at run time without it' : '';
+      };
+      markMissing();
       // Deliberately no re-render here: rebuilding the DOM on each keystroke would
       // drop focus and the caret out of the field being typed into.
       input.addEventListener('input', () => {
         const raw = input.value;
         setVal(step, f.key, f.type === 'number' ? (raw === '' ? '' : Number(raw)) : raw);
+        markMissing();
         write();
       });
     }
@@ -244,18 +316,28 @@
           write();
           render();
         }),
-        iconBtn('×', 'Remove step', () => {
-          steps.splice(i, 1);
+        iconBtn('⧉', 'Duplicate step', () => {
+          steps.splice(i + 1, 0, JSON.parse(JSON.stringify(step)));
           write();
           render();
         }),
+        iconBtn(
+          '×',
+          'Remove step',
+          () => {
+            steps.splice(i, 1);
+            write();
+            render();
+          },
+          'op danger'
+        ),
       ]),
     ]);
   }
 
   // ---------- whole-panel render ----------
 
-  function picker(label, items, index, onPick, onAdd, onDelete, addLabel) {
+  function picker(label, items, index, onPick, onAdd, onDelete, addLabel, extras = []) {
     const sel = h('select', { 'aria-label': label });
     items.forEach((it, i) => {
       const o = h('option', { value: String(i), text: it.name || `${label} ${i + 1}` });
@@ -267,6 +349,7 @@
       h('span', { class: 'picker-lbl', text: label }),
       items.length ? sel : h('span', { class: 'none', text: `no ${label.toLowerCase()} yet` }),
       h('button', { class: 'ghost', type: 'button', text: addLabel, onclick: onAdd }),
+      ...(items.length ? extras : []),
       items.length ? h('button', { class: 'ghost danger', type: 'button', text: 'Delete', onclick: onDelete }) : null,
     ]);
   }
@@ -301,6 +384,10 @@
           render();
         },
         () => {
+          const app = apps[appIdx];
+          const n = app?.flows?.length || 0;
+          const what = `app "${app?.name || 'App ' + (appIdx + 1)}"${n ? ` and its ${n} flow${n > 1 ? 's' : ''}` : ''}`;
+          if (!confirm(`Delete ${what}?`)) return;
           apps.splice(appIdx, 1);
           appIdx = Math.max(0, appIdx - 1);
           flowIdx = 0;
@@ -358,12 +445,36 @@
           render();
         },
         () => {
+          const flow = flows[flowIdx];
+          if (!confirm(`Delete flow "${flow?.name || 'Flow ' + (flowIdx + 1)}"?`)) return;
           flows.splice(flowIdx, 1);
           flowIdx = Math.max(0, flowIdx - 1);
           write();
           render();
         },
-        '+ Flow'
+        '+ Flow',
+        [
+          h('button', {
+            class: 'ghost',
+            type: 'button',
+            text: 'Duplicate',
+            onclick: () => {
+              const copy = JSON.parse(JSON.stringify(flows[flowIdx]));
+              copy.name = (copy.name || 'Flow') + ' (copy)';
+              flows.splice(flowIdx + 1, 0, copy);
+              flowIdx++;
+              write();
+              render();
+            },
+          }),
+          h('button', {
+            class: 'ghost',
+            type: 'button',
+            text: '▶ Run',
+            title: 'Run this flow, as edited, in an open tab matching the URL patterns',
+            onclick: runCurrentFlow,
+          }),
+        ]
       )
     );
 
@@ -437,6 +548,12 @@
       return false;
     }
     model = parsed;
+    // options.js just appended an app (the popup's "Set this site up") — show it selected.
+    if (window.__runbookSelectApp != null) {
+      appIdx = window.__runbookSelectApp;
+      flowIdx = 0;
+      window.__runbookSelectApp = null;
+    }
     appIdx = Math.min(appIdx, Math.max(0, model.apps.length - 1));
     const f = currentApp()?.flows || [];
     flowIdx = Math.min(flowIdx, Math.max(0, f.length - 1));
@@ -456,6 +573,14 @@
 
   tabForm.addEventListener('click', () => show('form'));
   tabJson.addEventListener('click', () => show('json'));
+
+  // ARIA tabs keyboard pattern — two tabs, so left/right just toggle.
+  tabForm.parentElement.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const next = document.activeElement === tabForm ? tabJson : tabForm;
+    next.focus();
+    next.click();
+  });
 
   // Someone else rewrote the editor (initial load, Reset, Import) — refresh the form.
   editor.addEventListener('input', () => {

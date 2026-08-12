@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Runbook — multi-step form autofill for developers",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Replay whole multi-step forms on your own web apps. Define the steps as JSON, run the wizard with one click. For dev and QA.",
   "permissions": ["storage", "scripting", "tabs"],
   "optional_host_permissions": ["*://*/*"],
