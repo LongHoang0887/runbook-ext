@@ -3,32 +3,71 @@
 <head>
   <meta charset="utf-8" />
   <style>
+    :root {
+      /* Themes the native UI too — without this the popup's scrollbar stays
+         light-mode when a long flow list overflows under a dark theme. */
+      color-scheme: light dark;
+
+      --bg: #fafafa;
+      --panel: #fff;
+      --fg: #1a1a1a;
+      --muted: #6b7075;
+      --border: #d5d8dd;
+      --rule: #e5e5e5;
+      --accent: #2f6fdb;
+      --hover-bg: #f0f6ff;
+      --hover-border: #7aa7e8;
+      --info: #23508f;
+      --ok: #1c6b33;
+      --err: #a12622;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1b1d21;
+        --panel: #22252a;
+        --fg: #e7e8ea;
+        --muted: #9aa0a6;
+        --border: #3a3d42;
+        --rule: #33363b;
+        --accent: #4f8ae8;
+        --hover-bg: #263041;
+        --hover-border: #4f8ae8;
+        --info: #86b6f0;
+        --ok: #6cc287;
+        --err: #ef8b86;
+      }
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       width: 320px;
       margin: 0;
       padding: 12px;
-      background: #fafafa;
-      color: #1a1a1a;
+      background: var(--bg);
+      color: var(--fg);
     }
     h1 { font-size: 14px; margin: 0 0 8px; }
     .app { margin-bottom: 12px; }
-    .app-name { font-size: 12px; font-weight: 600; color: #555; margin-bottom: 4px; }
+    .app-name { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
     button.flow {
       display: block;
       width: 100%;
       text-align: left;
       padding: 8px 10px;
       margin-bottom: 6px;
-      border: 1px solid #d0d0d0;
+      border: 1px solid var(--border);
       border-radius: 6px;
-      background: #fff;
+      background: var(--panel);
+      color: var(--fg);
       cursor: pointer;
+      font-family: inherit;
       font-size: 13px;
     }
-    button.flow:hover { background: #f0f6ff; border-color: #7aa7e8; }
+    button.flow:hover { background: var(--hover-bg); border-color: var(--hover-border); }
+    button.flow:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     button.flow:disabled { opacity: 0.5; cursor: default; }
-    .flow-desc { font-size: 11px; color: #777; margin-top: 2px; }
+    button.flow:disabled:hover { background: var(--panel); border-color: var(--border); }
+    .flow-desc { font-size: 11px; color: var(--muted); margin-top: 2px; }
     #status {
       font-size: 12px;
       margin-top: 8px;
@@ -38,12 +77,15 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
-    #status.running { display: block; background: #eef4ff; color: #23508f; }
-    #status.done { display: block; background: #e8f7ec; color: #1c6b33; }
-    #status.error { display: block; background: #fdecec; color: #a12622; }
-    .empty { font-size: 12px; color: #777; }
-    footer { margin-top: 10px; border-top: 1px solid #e5e5e5; padding-top: 8px; }
-    footer a { font-size: 12px; color: #3b6fc4; text-decoration: none; cursor: pointer; }
+    /* Tints are mixed from the semantic colour, so both themes stay in step. */
+    #status.running { display: block; color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
+    #status.done    { display: block; color: var(--ok);   background: color-mix(in srgb, var(--ok) 14%, transparent); }
+    #status.error   { display: block; color: var(--err);  background: color-mix(in srgb, var(--err) 14%, transparent); }
+    .empty { font-size: 12px; color: var(--muted); }
+    footer { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 8px; }
+    footer a { font-size: 12px; color: var(--accent); text-decoration: none; cursor: pointer; }
+    footer a:hover { text-decoration: underline; }
+    footer a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   </style>
 </head>
 <body>

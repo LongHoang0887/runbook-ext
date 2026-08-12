@@ -6,49 +6,403 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/icon32.png" />
   <link rel="icon" type="image/png" sizes="128x128" href="icons/icon128.png" />
   <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      max-width: 900px;
-      margin: 24px auto;
-      padding: 0 16px;
-      color: #1a1a1a;
+    :root {
+      /* Tells the browser to theme native UI too — without this the textarea's
+         scrollbar, caret and selection stay light-mode under a dark theme. */
+      color-scheme: light dark;
+
+      --bg: #fff;
+      --fg: #1a1a1a;
+      --muted: #666;
+      --border: #d5d8dd;
+      --panel: #fafafa;
+      --accent: #2f6fdb;
+      --accent-fg: #fff;
+      --ok: #1c6b33;
+      --err: #a12622;
+      --code-bg: #eef1f5;
+
+      --tok-key: #1f5199;
+      --tok-str: #1c6b33;
+      --tok-num: #8a4b00;
+      --tok-bool: #6b2fb5;
+      --tok-punct: #7a7f87;
     }
-    h1 { font-size: 18px; }
-    p.hint { font-size: 13px; color: #666; }
-    textarea {
-      width: 100%;
-      height: 480px;
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1b1d21;
+        --fg: #e7e8ea;
+        --muted: #9aa0a6;
+        --border: #3a3d42;
+        --panel: #22252a;
+        --accent: #4f8ae8;
+        --accent-fg: #11141a;
+        --ok: #6cc287;
+        --err: #ef8b86;
+        --code-bg: #2a2e34;
+
+        --tok-key: #86b6f0;
+        --tok-str: #93d3a2;
+        --tok-num: #e5b075;
+        --tok-bool: #cfa8f0;
+        --tok-punct: #8b9198;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--fg);
+      background: var(--bg);
+      /* full-height column: the editor takes the slack, the action bar pins to the bottom */
+      display: flex;
+      flex-direction: column;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 24px 20px 20px;
+    }
+
+    header { flex: none; }
+    h1 { font-size: 19px; margin: 0 0 6px; letter-spacing: -0.2px; }
+    p.hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; line-height: 1.5; }
+    /* Scoped to the prose: this must never reach the editor's highlight layer, whose
+       <code> has to match the textarea's metrics exactly. */
+    header code {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.92em;
+      background: var(--code-bg);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+
+    details.ref { font-size: 13px; margin: 0 0 14px; }
+    details.ref summary {
+      cursor: pointer;
+      color: var(--accent);
+      width: fit-content;
+      padding: 2px 0;
+    }
+    details.ref summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    details.ref dl {
+      margin: 10px 0 0;
+      padding: 12px 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      /* two columns on wide screens, one when there is no room */
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 6px 14px;
+      align-items: baseline;
+    }
+    details.ref dt { grid-column: 1; }
+    details.ref dd { grid-column: 2; margin: 0; color: var(--muted); line-height: 1.45; }
+    details.ref p.note { margin: 10px 0 0; color: var(--muted); }
+
+    /* an explicit display on the panels would beat the hidden attribute's UA rule */
+    [hidden] { display: none !important; }
+
+    .tabs { flex: none; display: flex; gap: 4px; margin: 4px 0 12px; }
+    .tab {
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .tab:hover { color: var(--fg); }
+    .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .tab[aria-selected="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    /* both panels fill whatever height is left */
+    #panelForm { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+    #panelJson { flex: 1; min-height: 200px; display: flex; }
+
+    /* ---------- form editor ---------- */
+
+    .picker { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 8px; }
+    .picker-lbl { font-size: 12px; font-weight: 600; color: var(--muted); min-width: 34px; }
+    .picker select { min-width: 220px; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin: 0 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row-fld { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .row-fld > span { color: var(--muted); min-width: 130px; flex: none; }
+    .row-fld > input { flex: 1; }
+    .row-fld.col { flex-direction: column; align-items: stretch; gap: 6px; }
+    .row-fld.col > span { min-width: 0; }
+
+    input[type="text"], input[type="number"], select, .card textarea {
+      font: inherit;
+      font-size: 13px;
+      color: var(--fg);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    .card textarea {
       font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       font-size: 12.5px;
-      border: 1px solid #ccc;
-      border-radius: 6px;
-      padding: 10px;
-      box-sizing: border-box;
+      resize: vertical;
     }
-    .row { margin-top: 10px; display: flex; gap: 8px; align-items: center; }
+    input:focus-visible, select:focus-visible, .card textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+      border-color: var(--accent);
+    }
+
+    ol.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .step {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .idx {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--code-bg);
+      color: var(--muted);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      display: grid;
+      place-items: center;
+      margin-top: 3px;
+    }
+    select.act { flex: none; min-width: 148px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+    .flds { flex: 1; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+    .fld { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+    .fld-lbl { padding-left: 1px; }
+    .fld input[type="text"] { min-width: 190px; }
+    .fld input[type="number"] { width: 92px; }
+    .fld-bool { flex-direction: row; align-items: center; gap: 5px; padding-bottom: 7px; cursor: pointer; }
+    .fld-bool input { accent-color: var(--accent); }
+
+    .fld-pick { display: flex; gap: 4px; align-items: stretch; }
+    button.pick {
+      font: inherit;
+      font-size: 12px;
+      padding: 0 9px;
+      flex: none;
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--accent);
+      cursor: pointer;
+    }
+    button.pick:hover { background: var(--accent); color: var(--accent-fg); }
+    button.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .ops { flex: none; display: flex; gap: 4px; margin-top: 2px; }
+    .op {
+      font: inherit;
+      font-size: 13px;
+      line-height: 1;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .op:hover { color: var(--accent); border-color: var(--accent); }
+    .op:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    button.ghost {
+      font: inherit;
+      font-size: 12.5px;
+      padding: 5px 10px;
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--accent);
+      cursor: pointer;
+    }
+    button.ghost:hover { border-style: solid; border-color: var(--accent); }
+    button.ghost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button.ghost.danger { color: var(--err); }
+    button.ghost.danger:hover { border-color: var(--err); }
+    .add-step { margin: 10px 0 4px; }
+    .none { font-size: 12px; color: var(--muted); font-style: italic; }
+
+    /* The frame owns the border, padding-box and background so the two stacked layers
+       cannot disagree about where text starts. */
+    .editor {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .editor:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+
+    /* Every metric here must be identical on both layers or the glyphs drift apart. */
+    .editor > pre,
+    .editor > textarea {
+      position: absolute;
+      inset: 0;
+      margin: 0;
+      padding: 12px;
+      border: 0;
+      background: transparent;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.55;
+      tab-size: 2;
+      white-space: pre-wrap;
+      overflow-wrap: break-word;
+    }
+    .editor > pre { overflow: hidden; pointer-events: none; color: var(--fg); }
+    /* Belt and braces: the highlight layer inherits the <pre> metrics and nothing else,
+       whatever else the page may style <code> with. */
+    #highlightCode { font: inherit; color: inherit; background: none; padding: 0; border-radius: 0; }
+    .editor > textarea {
+      resize: none;
+      overflow: auto;
+      color: transparent;              /* the colour comes from the <pre> behind */
+      caret-color: var(--fg);
+      outline: none;
+    }
+    /* Translucent, so the highlighted text behind stays legible when selected. */
+    .editor > textarea::selection { background: color-mix(in srgb, var(--accent) 34%, transparent); }
+
+    .tk-key   { color: var(--tok-key); }
+    .tk-str   { color: var(--tok-str); }
+    .tk-num   { color: var(--tok-num); }
+    .tk-bool  { color: var(--tok-bool); }
+    .tk-punct { color: var(--tok-punct); }
+
+    .row {
+      flex: none;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
     button {
+      font: inherit;
+      font-size: 13px;
       padding: 8px 14px;
       border-radius: 6px;
-      border: 1px solid #bbb;
-      background: #fff;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
       cursor: pointer;
-      font-size: 13px;
     }
-    button.primary { background: #2f6fdb; border-color: #2f6fdb; color: #fff; }
-    #msg { font-size: 13px; }
-    #msg.ok { color: #1c6b33; }
-    #msg.err { color: #a12622; }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    button.primary:hover { filter: brightness(1.08); color: var(--accent-fg); }
+    .spacer { flex: 1; }
+
+    #msg { font-size: 13px; padding: 4px 8px; border-radius: 5px; }
+    #msg.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+    #msg.err { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+    }
   </style>
 </head>
 <body>
-  <h1>Runbook — apps &amp; flows</h1>
-  <p class="hint">
-    Config is JSON: <code>apps[]</code> each with <code>name</code>, <code>urlPatterns[]</code>
-    (use <code>*</code> as wildcard) and <code>flows[]</code>. Each flow has <code>steps[]</code> with
-    <code>action</code> = fill | click | select | check | uncheck | waitFor | waitForNavigation | sleep | setText.
-    See README.md for the full schema.
-  </p>
-  <textarea id="editor" spellcheck="false"></textarea>
+  <header>
+    <h1>Runbook — apps &amp; flows</h1>
+    <p class="hint">
+      One JSON document. <code>apps[]</code> each have a <code>name</code>,
+      <code>urlPatterns[]</code> (<code>*</code> is a wildcard) and <code>flows[]</code>;
+      each flow has <code>steps[]</code> that run in order and stop at the first failure.
+    </p>
+
+    <details class="ref">
+      <summary>Step actions</summary>
+      <dl>
+        <dt><code>fill</code></dt>
+        <dd>Set an input or textarea value — fires <code>input</code>, <code>change</code>, <code>blur</code>.</dd>
+
+        <dt><code>type</code></dt>
+        <dd>Type character by character and never blur. For autocompletes that only search on keystrokes.</dd>
+
+        <dt><code>setText</code></dt>
+        <dd>For <code>contenteditable</code> and rich-text hosts.</dd>
+
+        <dt><code>select</code></dt>
+        <dd>Set a native <code>&lt;select&gt;</code> by option value.</dd>
+
+        <dt><code>check</code> / <code>uncheck</code></dt>
+        <dd>Click a checkbox or radio only if its state differs.</dd>
+
+        <dt><code>click</code></dt>
+        <dd>Scroll into view, then mousedown / mouseup / click.</dd>
+
+        <dt><code>clickByText</code></dt>
+        <dd>Click the first <em>visible</em> element whose text matches — for buttons with generated ids.</dd>
+
+        <dt><code>radioByLabel</code></dt>
+        <dd>Pick a radio by its <code>group</code> name and visible <code>label</code>.</dd>
+
+        <dt><code>waitFor</code></dt>
+        <dd>Wait for a selector. Add <code>"visible": true</code> to wait until it is actually rendered, not merely present in the DOM.</dd>
+
+        <dt><code>waitForNavigation</code></dt>
+        <dd>Wait for the tab to finish loading, after a click that navigates.</dd>
+
+        <dt><code>sleep</code></dt>
+        <dd>Fixed pause, in <code>ms</code>.</dd>
+      </dl>
+      <p class="note">
+        Any step also accepts <code>timeoutMs</code>, and <code>optional: true</code> to skip it
+        when the element is missing instead of failing the flow. See the README for selector tips.
+      </p>
+    </details>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button id="tabForm" class="tab" type="button" role="tab" aria-selected="true">Editor</button>
+    <button id="tabJson" class="tab" type="button" role="tab" aria-selected="false">JSON</button>
+  </nav>
+
+  <section id="panelForm" role="tabpanel" aria-label="Form editor"></section>
+
+  <section id="panelJson" role="tabpanel" aria-label="JSON editor" hidden>
+    <label class="sr-only" for="editor">Configuration JSON</label>
+    <div class="editor">
+      <pre id="highlight" aria-hidden="true"><code id="highlightCode"></code></pre>
+      <textarea id="editor" spellcheck="false" autocapitalize="off" autocorrect="off"></textarea>
+    </div>
+  </section>
+
   <div class="row">
     <button class="primary" id="save">Save</button>
     <button id="reset">Reset to sample</button>
@@ -56,7 +410,10 @@
     <button id="import">Import</button>
     <input type="file" id="importFile" accept=".json" style="display:none" />
     <span id="msg"></span>
+    <span class="spacer"></span>
   </div>
+  <script src="editor-highlight.js"></script>
   <script src="options.js"></script>
+  <script src="flow-editor.js"></script>
 </body>
 </html>

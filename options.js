@@ -25,9 +25,16 @@ function validate(text) {
   return config;
 }
 
+// Assigning .value fires no input event, so the syntax-highlight layer behind the editor
+// would keep showing the previous text. Every programmatic write goes through here.
+function setEditorValue(text) {
+  editor.value = text;
+  editor.dispatchEvent(new Event('input'));
+}
+
 async function load() {
   const { config } = await chrome.runtime.sendMessage({ type: 'runbook:getConfig' });
-  editor.value = JSON.stringify(config, null, 2);
+  setEditorValue(JSON.stringify(config, null, 2));
 }
 
 document.getElementById('save').addEventListener('click', async () => {
@@ -42,7 +49,7 @@ document.getElementById('save').addEventListener('click', async () => {
 
 document.getElementById('reset').addEventListener('click', async () => {
   const sample = await fetch(chrome.runtime.getURL('config.sample.json')).then((r) => r.json());
-  editor.value = JSON.stringify(sample, null, 2);
+  setEditorValue(JSON.stringify(sample, null, 2));
   say('ok', 'Sample loaded — press Save to apply.');
 });
 
@@ -60,7 +67,7 @@ document.getElementById('import').addEventListener('click', () => importFile.cli
 importFile.addEventListener('change', async () => {
   const file = importFile.files[0];
   if (!file) return;
-  editor.value = await file.text();
+  setEditorValue(await file.text());
   say('ok', 'Imported — press Save to apply.');
   importFile.value = '';
 });
