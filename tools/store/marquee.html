@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Runbook — marquee promo tile 1400x560</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  .tile {
+    width: 1400px; height: 560px; box-sizing: border-box; overflow: hidden;
+    background: linear-gradient(140deg, #2f6fdb 0%, #1e4a9e 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: #fff; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 88px; position: relative;
+  }
+  /* Soft highlight so the flat gradient does not band across a wide canvas */
+  .tile::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(760px 420px at 20% 12%, rgba(255,255,255,.14), transparent 70%);
+  }
+  .left { position: relative; z-index: 1; flex: 0 0 600px; }
+
+  /* Icon glyph drawn in CSS so the tile stays self-contained — same mark as tile.html */
+  .mark { width: 96px; height: 96px; background: #fff; border-radius: 21px; position: relative; margin-bottom: 30px; }
+  .mark i { position: absolute; left: 17px; width: 27px; height: 8px; border-radius: 4px; background: #2f6fdb; }
+  .mark i:nth-child(1) { top: 24px; }
+  .mark i:nth-child(2) { top: 44px; }
+  .mark i:nth-child(3) { top: 64px; }
+  .mark b {
+    position: absolute; left: 55px; top: 28px;
+    width: 0; height: 0; border-style: solid; border-width: 20px 0 20px 26px;
+    border-color: transparent transparent transparent #2f6fdb;
+  }
+
+  .name { font-size: 76px; font-weight: 700; letter-spacing: -1.6px; margin: 0 0 18px; line-height: 1; }
+  .tag { font-size: 27px; line-height: 1.42; margin: 0 0 26px; opacity: .95; max-width: 560px; font-weight: 400; }
+  .meta { font-size: 15px; letter-spacing: 1.6px; text-transform: uppercase; opacity: .72; margin: 0; font-weight: 600; }
+
+  /* Right: an abstract flow card — steps running top to bottom */
+  .card {
+    position: relative; z-index: 1; flex: 0 0 512px; height: 384px;
+    background: #fff; border-radius: 22px; box-sizing: border-box; padding: 30px 32px;
+    box-shadow: 0 26px 60px rgba(12, 38, 84, .34);
+    display: flex; flex-direction: column; gap: 15px;
+  }
+  .row { display: flex; align-items: center; gap: 16px; }
+  .num {
+    flex: 0 0 30px; height: 30px; border-radius: 9px; background: #e8effc; color: #2f6fdb;
+    font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+  }
+  .bar { height: 12px; border-radius: 6px; background: #dfe6f2; }
+  .lbl { font-size: 15px; color: #5b6880; font-weight: 500; }
+  .row.done .num { background: #2f6fdb; color: #fff; }
+  .row.done .bar { background: #b9cdf0; }
+  .divider { height: 1px; background: #eef1f6; margin: 4px 0; }
+  .foot { margin-top: auto; display: flex; align-items: center; gap: 12px; }
+  .pill {
+    background: #2f6fdb; color: #fff; font-size: 15px; font-weight: 600;
+    padding: 11px 20px; border-radius: 10px;
+  }
+  .foot .note { font-size: 14px; color: #8a94a6; }
+</style>
+</head>
+<body>
+<div class="tile">
+  <div class="left">
+    <div class="mark"><i></i><i></i><i></i><b></b></div>
+    <p class="name">Runbook</p>
+    <p class="tag">Replay whole multi-step form flows on your own web apps — one click instead of twenty.</p>
+    <p class="meta">Define once in JSON · Run anywhere</p>
+  </div>
+
+  <div class="card">
+    <div class="row done"><div class="num">1</div><div class="lbl">Fill first name</div></div>
+    <div class="row done"><div class="num">2</div><div class="lbl">Select salutation</div></div>
+    <div class="row done"><div class="num">3</div><div class="bar" style="width: 250px"></div></div>
+    <div class="divider"></div>
+    <div class="row"><div class="num">4</div><div class="bar" style="width: 300px"></div></div>
+    <div class="row"><div class="num">5</div><div class="bar" style="width: 190px"></div></div>
+    <div class="row"><div class="num">6</div><div class="bar" style="width: 265px"></div></div>
+    <div class="foot">
+      <div class="pill">Run flow</div>
+      <span class="note">6 steps · 2 screens</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
