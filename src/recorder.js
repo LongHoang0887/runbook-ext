@@ -17,7 +17,8 @@
 
   // The query last typed into each p:autoComplete input. The widget may clear or rewrite
   // the field on blur before the suggestion click arrives, so the pick cannot read it then.
-  const typed = new WeakMap();
+  // Replaced by start(), so a second recording on the same page does not inherit a query.
+  let typed = new WeakMap();
 
   // Labels, picks and texts keep their case; the runner lower-cases when it compares.
   function clean(s) {
@@ -214,5 +215,149 @@
     }
   }
 
-  window.__runbookRecorder = { interpret };
+  // --- session: listeners, bar, messages ---
+
+  const TYPES = ['click', 'input', 'change', 'keydown', 'focusout'];
+
+  let active = false;
+  let state = null;
+  let bar = null;
+  let countEl = null;
+  let lastEl = null;
+  // Pending Enter/focusout deferrals, cleared by stop() so none can send after it.
+  const timers = new Set();
+
+  function later(ms, fn) {
+    const id = setTimeout(() => {
+      timers.delete(id);
+      fn();
+    }, ms);
+    timers.add(id);
+  }
+
+  function inBar(target) {
+    return !!bar && target instanceof Node && bar.contains(target);
+  }
+
+  // Looked up on every call: after an extension reload the old `chrome.runtime` throws
+  // "Extension context invalidated", and an orphaned recorder must take itself down.
+  function send(msg) {
+    try {
+      return Promise.resolve(chrome.runtime.sendMessage(msg)).catch(() => {
+        stop();
+        return null;
+      });
+    } catch {
+      stop();
+      return Promise.resolve(null);
+    }
+  }
+
+  function describe(step) {
+    if (step.selector) return `${step.action} ${step.selector}`;
+    if (step.text) return `${step.action} ${step.text}`;
+    if (step.action === 'radioByLabel') return `${step.action} ${step.group} ${step.label}`;
+    return step.action;
+  }
+
+  function showCount(n) {
+    countEl.textContent = `● Recording · ${n} ${n === 1 ? 'step' : 'steps'}`;
+  }
+
+  // Drawn like the picker overlay, but it takes pointer events: the Stop button is clicked.
+  function drawBar(count) {
+    bar = document.createElement('div');
+    bar.id = '__runbookRecBar';
+    bar.style.cssText =
+      'position:fixed;z-index:2147483647;right:8px;bottom:8px;pointer-events:auto;display:flex;' +
+      'align-items:center;gap:10px;max-width:70vw;background:#12305e;color:#fff;' +
+      'font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:4px 7px;border-radius:4px;' +
+      'box-shadow:0 2px 8px rgba(0,0,0,.3);';
+    countEl = document.createElement('span');
+    countEl.style.cssText = 'white-space:nowrap;';
+    lastEl = document.createElement('span');
+    lastEl.style.cssText = 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85;';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Stop';
+    btn.style.cssText =
+      'font:inherit;color:#12305e;background:#fff;border:0;border-radius:3px;padding:0 8px;' +
+      'margin:0;cursor:pointer;';
+    // No trust check here: the recording listener ignores the bar, and a page script
+    // stopping a recording does no harm.
+    btn.addEventListener('click', () => send({ type: 'runbook:recordStop' }));
+    bar.append(countEl, lastEl, btn);
+    showCount(count);
+    document.documentElement.append(bar);
+  }
+
+  async function handle(type, target) {
+    if (!active || inBar(target)) return;
+    const r = interpret(type, target, state);
+    if (!r) return;
+    const session = state;
+    const reply = send({ type: 'runbook:recordStep', step: r.step, replaceLast: r.replaceLast, fragile: r.fragile });
+    session.last = r.step;
+    if (!active) return; // send() failed synchronously and stopped the recorder
+    const s = r.step;
+    const warn = r.fragile || (s.selector && document.querySelectorAll(s.selector).length !== 1);
+    lastEl.textContent = (warn ? '⚠ ' : '') + describe(s);
+    const res = await reply;
+    // The session may have ended, or another begun, while the background answered.
+    if (state === session && res && res.ok === true) showCount(res.count);
+  }
+
+  // Thin by design: trust check, our own bar, then the rules. Never prevents or stops the
+  // event, so the page behaves exactly as it would without the recorder.
+  function onEvent(e) {
+    if (!e.isTrusted) return;
+    if (e.type === 'keydown' && e.key === 'Escape') {
+      send({ type: 'runbook:recordStop' });
+      return;
+    }
+    const target = e.target;
+    if (inBar(target)) return;
+    if (e.type === 'keydown') {
+      if (e.key !== 'Enter' || !(target instanceof HTMLInputElement)) return;
+      // Enter in a form makes the browser click the default button (implicit submission).
+      // If a click is recorded within 50 ms it is the step; otherwise record the key.
+      const before = state.last;
+      later(50, () => {
+        if (state.last === before) handle('enter', target);
+      });
+    } else if (e.type === 'focusout') {
+      // Let the widget's own blur handler run first (p:autoComplete may rewrite the field).
+      later(0, () => handle('focusout', target));
+    } else {
+      handle(e.type, target);
+    }
+  }
+
+  function start(count) {
+    if (active) {
+      showCount(count);
+      return;
+    }
+    active = true;
+    state = { last: null, acDirty: null, pw: new WeakSet() };
+    typed = new WeakMap();
+    drawBar(count);
+    for (const t of TYPES) window.addEventListener(t, onEvent, true);
+  }
+
+  function stop() {
+    if (!active) return;
+    active = false;
+    for (const t of TYPES) window.removeEventListener(t, onEvent, true);
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+    bar.remove();
+    bar = countEl = lastEl = null;
+    state = null;
+  }
+
+  window.__runbookRecorder = {
+    interpret, start, stop, handle,
+    get active() { return active; },
+  };
 })();

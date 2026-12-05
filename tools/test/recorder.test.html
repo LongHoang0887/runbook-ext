@@ -52,13 +52,23 @@ const continueSpan = document.querySelector("[id='form:j_id_2j'] .ui-button-text
 const I = (type, el, state) => window.__runbookRecorder.interpret(type, el, state);
 const st = () => ({ last: null, acDirty: null, pw: new WeakSet() });
 
+// Stands in for the background: records every message and answers recordStep with the
+// number of steps so far, the way the session will.
+const sent = [];
+const isStep = (m) => m.type === 'runbook:recordStep';
+const answer = (m) => {
+  sent.push(m);
+  return Promise.resolve(isStep(m) ? { ok: true, count: sent.filter(isStep).length } : undefined);
+};
+const stub = { runtime: { sendMessage: answer } };
+
 test('load', async () => {
   // The recorder is injected after selectors.js, so do the same here.
   await load('selectors.js', {});
-  await load('recorder.js', {});
+  await load('recorder.js', stub);
   const first = window.__runbookRecorder;
   ok(first && typeof first.interpret === 'function', 'defines interpret');
-  await load('recorder.js', {});
+  await load('recorder.js', stub);
   ok(window.__runbookRecorder === first, 'loading twice is a no-op');
 });
 
@@ -158,6 +168,100 @@ test('Enter', () => {
 
 test('detached target', () => {
   const gone = document.createElement('input'); eq(I('input', gone, st()), null);
+});
+
+// --- session layer: listeners, bar, messages ---
+
+const R = () => window.__runbookRecorder;
+const bar = () => $('__runbookRecBar');
+
+test('start draws the bar', () => {
+  R().start(3);
+  ok(R().active === true, 'active');
+  ok(bar() && bar().parentNode === document.documentElement, 'bar on documentElement');
+  ok(bar()?.textContent.includes('● Recording · 3 steps'), 'count');
+  ok(bar()?.querySelector('button')?.textContent === 'Stop', 'Stop button');
+  R().start(5);
+  ok(document.querySelectorAll('#__runbookRecBar').length === 1 && bar().textContent.includes('5 steps'), 'second start only updates the count');
+  R().start(3);
+});
+
+test('synthetic events are untrusted and ignored', async () => {
+  firstName.value = 'A'; firstName.dispatchEvent(new Event('input', { bubbles: true }));
+  $('form:nextButton').click();
+  firstName.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  firstName.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  firstName.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80)); // past the Enter deferral
+  eq(sent.length, 0);
+  ok(R().active === true, 'still recording');
+});
+
+test('handle sends the step and updates the bar', async () => {
+  await R().handle('click', nextSpan);
+  eq(sent[0], { type: 'runbook:recordStep', step: { action: 'click', selector: "[id$=':nextButton']" } }, 'message');
+  ok(bar().textContent.includes("click [id$=':nextButton']"), 'last step');
+  ok(!bar().textContent.includes('⚠'), 'stable and unique: no mark');
+  ok(bar().textContent.includes('1 step') && !bar().textContent.includes('1 steps'), 'count from the response, singular');
+  await R().handle('click', $('form:j_id_2k'));
+  eq(sent[1]?.fragile, true, 'fragile flag sent');
+  ok(bar().textContent.includes("⚠ click [id='form:j_id_2k']"), 'fragile mark');
+  ok(bar().textContent.includes('2 steps'), 'count');
+  await R().handle('click', continueSpan);
+  ok(bar().textContent.includes('clickByText Continue') && !bar().textContent.includes('⚠'), 'text step');
+  ok(bar().textContent.includes('3 steps'), 'count');
+});
+
+test('a failed response leaves the count', async () => {
+  stub.runtime.sendMessage = (m) => { sent.push(m); return Promise.resolve({ ok: false, error: 'nope' }); };
+  await R().handle('click', nextSpan);
+  stub.runtime.sendMessage = answer;
+  sent.pop();
+  ok(bar().textContent.includes('3 steps') && R().active === true, 'count unchanged, still recording');
+});
+
+test('the bar is never recorded; Stop asks the background', async () => {
+  await R().handle('click', bar().querySelector('button'));
+  eq(sent.filter(isStep).length, 3, 'click on Stop is not a step');
+  bar().querySelector('button').click();
+  eq(sent.at(-1), { type: 'runbook:recordStop' }, 'Stop sends recordStop');
+});
+
+test('stop', async () => {
+  R().stop();
+  ok(!bar() && R().active === false, 'bar removed, inactive');
+  R().stop();
+  ok(R().active === false, 'idempotent');
+  const n = sent.length;
+  await R().handle('click', nextSpan);
+  eq(sent.length, n, 'handle does nothing when stopped');
+});
+
+test('a new session starts clean', async () => {
+  R().start(0);
+  zip.value = 'Zur'; await R().handle('input', zip);
+  R().stop();
+  R().start(0);
+  zip.value = 'Bas';
+  await R().handle('click', zurichItem);
+  eq(sent.at(-1)?.step, { action: 'autoComplete', selector: "[id$=':zipCity_input']", value: 'Bas', pick: '8000 Zürich' }, 'no query from the last session');
+  R().stop();
+});
+
+test('orphaned recorder: sendMessage throws', async () => {
+  R().start(0);
+  stub.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
+  await R().handle('click', nextSpan);
+  stub.runtime.sendMessage = answer;
+  ok(!bar() && R().active === false);
+});
+
+test('orphaned recorder: sendMessage rejects', async () => {
+  R().start(0);
+  stub.runtime.sendMessage = () => Promise.reject(new Error('Could not establish connection.'));
+  await R().handle('click', nextSpan);
+  stub.runtime.sendMessage = answer;
+  ok(!bar() && R().active === false);
 });
 
 report();
