@@ -227,6 +227,8 @@ async function pickElement(urlPatterns, fromTabId) {
       error: "No open tab matches this app's URL patterns. Open the app in a tab, then pick again.",
     };
   }
+  const busy = await recordingBlocks(target.id);
+  if (busy) return busy;
 
   const origin = new URL(target.url).origin;
   if (!(await chrome.permissions.contains({ origins: [origin + '/*'] }))) {
@@ -377,6 +379,9 @@ async function runFlowInApp(urlPatterns, flow, flows) {
 }
 
 async function guardedRun(tabId, steps) {
+  // A replay would add waitForNavigation steps the author never performed.
+  const busy = await recordingBlocks(tabId);
+  if (busy) return busy;
   if (runningTabs.has(tabId)) {
     return { ok: false, error: 'A flow is already running in this tab.' };
   }
@@ -441,6 +446,176 @@ async function guardedRun(tabId, steps) {
   }
 }
 
+// ---------- recording ----------
+
+// The worker is suspended between the author's actions, so the session lives in
+// chrome.storage.session, not in a variable. Every access goes through one promise chain:
+// two recordStep messages a few ms apart would otherwise read the same steps, and the
+// second write would drop the first step. `fn(session)` returns the session to store, or
+// undefined for no change. It must not call withRecording itself: that would wait on its
+// own place in the chain forever.
+let recordingQueue = Promise.resolve();
+
+function withRecording(fn) {
+  const run = recordingQueue.then(async () => {
+    const { recording } = await chrome.storage.session.get('recording');
+    const next = await fn(recording);
+    if (next !== undefined) await chrome.storage.session.set({ recording: next });
+  });
+  recordingQueue = run.catch(() => {}); // one failed access must not stall the rest
+  return run;
+}
+
+async function recordingBlocks(tabId) {
+  let blocked = false;
+  await withRecording((s) => {
+    blocked = s?.state === 'recording' && s.tabId === tabId;
+  });
+  return blocked ? { ok: false, error: 'A recording is in progress in this tab. Stop it first.' } : null;
+}
+
+async function injectRecorder(tabId, count) {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['selectors.js', 'recorder.js'] });
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (n) => window.__runbookRecorder.start(n),
+    args: [count],
+  });
+}
+
+async function recordStart(urlPatterns, appIndex, flowIndex, flowName, fromTabId) {
+  let result;
+  // Checks, store and injection all hold the queue, so a page load that completes
+  // meanwhile is handled after the recorder is in place and not injected twice.
+  await withRecording(async (session) => {
+    // A `done` session is overwritten: the editor applies it within one event of `done`.
+    if (session?.state === 'recording') {
+      result = { ok: false, error: 'A recording is already in progress.' };
+      return;
+    }
+    const target = await findAppTab(urlPatterns);
+    if (!target) {
+      result = {
+        ok: false,
+        error: "No open tab matches this app's URL patterns. Open the app in a tab, then record again.",
+      };
+      return;
+    }
+    const origin = new URL(target.url).origin;
+    if (!(await chrome.permissions.contains({ origins: [origin + '/*'] }))) {
+      result = { ok: false, error: `Runbook has no access to ${origin}. Allow it when prompted, then record again.` };
+      return;
+    }
+    if (runningTabs.has(target.id)) {
+      result = { ok: false, error: 'A flow is running in that tab. Wait for it to finish, then record.' };
+      return;
+    }
+
+    await chrome.storage.session.set({
+      recording: { state: 'recording', tabId: target.id, fromTabId, appIndex, flowIndex, flowName, steps: [], fragile: [] },
+    });
+    // Bring the app tab forward so the author can start working in it.
+    await chrome.tabs.update(target.id, { active: true });
+    if (target.windowId != null) {
+      try {
+        await chrome.windows.update(target.windowId, { focused: true });
+      } catch {
+        /* window may be gone; the tab update above is what matters */
+      }
+    }
+    try {
+      await injectRecorder(target.id, 0);
+    } catch (err) {
+      await chrome.storage.session.remove('recording');
+      result = { ok: false, error: `Runbook could not attach to that page, so recording did not start. (${err.message})` };
+      return;
+    }
+    result = { ok: true };
+  });
+  return result;
+}
+
+async function recordStep(msg, tabId) {
+  let result = { ok: false };
+  await withRecording((s) => {
+    if (s?.state !== 'recording' || s.tabId !== tabId) return;
+    const steps = [...s.steps];
+    const last = steps[steps.length - 1];
+    // The recorder asks to replace a field it is still typing into; only honour that when
+    // the stored last step really is that field, or a different step would be lost.
+    const replace = msg.replaceLast && last && last.action === msg.step.action && last.selector === msg.step.selector;
+    const index = replace ? steps.length - 1 : steps.length;
+    steps[index] = msg.step;
+    const fragile = s.fragile.filter((i) => i !== index);
+    if (msg.fragile) fragile.push(index);
+    result = { ok: true, count: steps.length };
+    return { ...s, steps, fragile };
+  });
+  return result;
+}
+
+// Safe with no session or a finished one: it then changes nothing.
+async function finishRecording(error) {
+  let ended = null;
+  await withRecording((s) => {
+    if (s?.state !== 'recording') return;
+    ended = s;
+    return error ? { ...s, state: 'done', error } : { ...s, state: 'done' };
+  });
+  if (!ended) return;
+  // The bar's Stop button only sends recordStop, so the page-side teardown happens here.
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: ended.tabId },
+      func: () => window.__runbookRecorder?.stop(),
+    });
+  } catch {
+    /* the tab may be gone or on a page we cannot reach */
+  }
+  if (ended.fromTabId != null) {
+    try {
+      await chrome.tabs.update(ended.fromTabId, { active: true });
+    } catch {
+      /* the options tab may have been closed while recording */
+    }
+  }
+}
+
+// Registered at top level so a page load or a closed tab wakes a suspended worker.
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.status !== 'complete') return;
+  let failure = null;
+  await withRecording(async (s) => {
+    if (s?.state !== 'recording' || s.tabId !== tabId) return;
+    try {
+      // `complete` also fires without a new document (hash change, some ajax); a live
+      // recorder means the page did not change, so there is nothing to record or inject.
+      const [probe] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => window.__runbookRecorder?.active === true,
+      });
+      if (probe?.result === true) return;
+      const steps =
+        s.steps[s.steps.length - 1]?.action === 'waitForNavigation' ? s.steps : [...s.steps, { action: 'waitForNavigation' }];
+      await injectRecorder(tabId, steps.length);
+      return { ...s, steps };
+    } catch (err) {
+      failure = err;
+    }
+  });
+  if (failure) {
+    await finishRecording(`Recording stopped: Runbook could not attach to the new page. (${failure.message})`);
+  }
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  let recorded = false;
+  await withRecording((s) => {
+    recorded = s?.state === 'recording' && s.tabId === tabId;
+  });
+  if (recorded) await finishRecording('The recorded tab was closed.');
+});
+
 // ---------- message API for popup/options ----------
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -469,6 +644,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       case 'runbook:cancelFlow':
         if (msg.tabId != null && runningTabs.has(msg.tabId)) cancelledTabs.add(msg.tabId);
+        sendResponse({ ok: true });
+        break;
+      // The recording cases always answer: the recorder treats an unanswered or rejected
+      // message as fatal and tears itself down.
+      case 'runbook:recordStart':
+        try {
+          sendResponse(await recordStart(msg.urlPatterns, msg.appIndex, msg.flowIndex, msg.flowName, sender.tab?.id));
+        } catch (err) {
+          sendResponse({ ok: false, error: String(err?.message || err) });
+        }
+        break;
+      case 'runbook:recordStep':
+        try {
+          sendResponse(await recordStep(msg, sender.tab?.id));
+        } catch {
+          sendResponse({ ok: false });
+        }
+        break;
+      case 'runbook:recordStop':
+        try {
+          await finishRecording();
+        } catch {
+          /* answer anyway */
+        }
         sendResponse({ ok: true });
         break;
       default:

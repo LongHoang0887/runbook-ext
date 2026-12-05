@@ -18,7 +18,7 @@ The extension itself lives entirely under `src/` (manifest, scripts, pages, icon
 NODE=~/.asdf/installs/nodejs/22.22.0/bin/node
 
 # Only automated check available — run after editing any script
-for f in src/background.js src/content.js src/popup.js src/options.js src/editor-highlight.js src/flow-editor.js; do
+for f in src/background.js src/content.js src/selectors.js src/recorder.js src/popup.js src/options.js src/editor-highlight.js src/flow-editor.js; do
   $NODE --check "$f" || break
 done
 
@@ -49,6 +49,8 @@ Four surfaces talk over `chrome.runtime` messages, all prefixed `runbook:`:
 | `getConfig`, `setConfig` | options → background |
 | `matchUrl`, `runFlow` | popup → background |
 | `pickElement` | options → background |
+| `recordStart`, `recordStop` | options → background |
+| `recordStep`, `recordStop` | recorder → background |
 | `status` | background → popup (broadcast) |
 | `ping`, `step` | background → content script |
 
@@ -68,6 +70,8 @@ Every type needs both a sender and a handler. A half-completed rename of the pre
 **Permissions.** There is no static `host_permissions`; access is `optional_host_permissions` granted per origin at run time. `chrome.permissions.request()` only works from a **user gesture in an extension page** — it fails in the service worker — and an awaited call before it can invalidate the gesture. So it must be the first `await` in a click handler (`popup.js` before running a flow, `flow-editor.js` before picking). The background may only call `permissions.contains()`. Origins are derived from the app's own `urlPatterns`; hosts with an interior `*` are skipped because Chrome only allows a leading `*.`.
 
 **Element picker.** `runPicker()` in `background.js` is injected with `chrome.scripting.executeScript({func})` and returns a Promise that Chrome awaits. It is **serialized into the page**, so it must stay entirely self-contained — no references to anything else in the worker.
+
+**Recording session.** The session lives in `chrome.storage.session` under `recording`, not in a variable, because the worker is suspended between the author's actions; every access goes through the `withRecording()` queue so steps arriving a few ms apart are not lost. A page load replaces the page and the recorder with it, so the worker re-injects `recorder.js` on `tabs.onUpdated` `complete` (listener registered at top level, which wakes a suspended worker). `selectors.js` is injected before the picker, the runner and the recorder, all of which read `window.__runbookSel`.
 
 **Status reporting.** `report()` both broadcasts and persists `lastStatus` to `chrome.storage.local`, because the popup is destroyed the moment it loses focus and would otherwise never show a failure. `popup.js` renders live broadcasts and, on open, the stored record if it belongs to the current tab and is under 10 minutes old.
 

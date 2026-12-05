@@ -1,0 +1,222 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>running</title>
+</head>
+<body>
+<pre id="out"></pre>
+<script src="harness.js"></script>
+<script>
+// In-memory chrome for background.js. Storage round-trips through JSON, as chrome.storage
+// serializes; one listener set per event so a reload can drop the previous worker's.
+let sessionStore, localStore, calls, updates, probeResult, injectError, hasAccess, sessionBroken, openTabs;
+const listeners = { message: new Set(), updated: new Set(), removed: new Set() };
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const event = (set) => ({ addListener: (fn) => set.add(fn), removeListener: (fn) => set.delete(fn) });
+
+function area(getStore, broken = () => false) {
+  return {
+    async get(key) {
+      if (broken()) throw new Error('storage unavailable');
+      const store = getStore();
+      return key in store ? { [key]: clone(store[key]) } : {};
+    },
+    async set(obj) {
+      if (broken()) throw new Error('storage unavailable');
+      Object.assign(getStore(), clone(obj));
+    },
+    async remove(key) {
+      if (broken()) throw new Error('storage unavailable');
+      delete getStore()[key];
+    },
+  };
+}
+
+const stub = {
+  storage: { session: area(() => sessionStore, () => sessionBroken), local: area(() => localStore) },
+  tabs: {
+    async query() { return openTabs.map(clone); },
+    async get(id) { return clone(openTabs.find((t) => t.id === id)); },
+    async update(tabId, props) { updates.push({ tabId, props }); return clone(openTabs.find((t) => t.id === tabId)); },
+    // Never answers, so a flow started by runFlowInApp stays in flight.
+    sendMessage() { return new Promise(() => {}); },
+    onUpdated: event(listeners.updated),
+    onRemoved: event(listeners.removed),
+  },
+  windows: { async update() {} },
+  permissions: { async contains() { return hasAccess; } },
+  runtime: {
+    getURL: (p) => p,
+    async sendMessage() {},
+    onMessage: event(listeners.message),
+  },
+  scripting: {
+    async executeScript(opts) {
+      calls.push(opts);
+      if (injectError) throw new Error(injectError);
+      return [{ result: probeResult }];
+    },
+  },
+};
+
+// A new worker instance over the same storage, as after a service-worker suspension.
+async function boot() {
+  for (const set of Object.values(listeners)) set.clear();
+  await load('background.js', stub);
+}
+
+// A clean browser: empty storage, one open app tab, access granted.
+async function clean() {
+  sessionStore = {}; localStore = {}; calls = []; updates = [];
+  probeResult = true; injectError = null; hasAccess = true; sessionBroken = false;
+  openTabs = [{ id: 7, url: 'http://localhost:8081/app/start', status: 'complete', windowId: 1 }];
+  await boot();
+}
+
+// Resolves with the response, or undefined if no listener answers within 500 ms.
+function msg(m, sender = {}) {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(undefined), 500);
+    for (const fn of listeners.message) fn(m, sender, resolve);
+  });
+}
+const fireUpdated = (tabId, info) => Promise.all([...listeners.updated].map((fn) => fn(tabId, info, {})));
+const fireRemoved = (tabId) => Promise.all([...listeners.removed].map((fn) => fn(tabId, {})));
+const rec = async () => clone(sessionStore.recording);
+
+const start = { type: 'runbook:recordStart', urlPatterns: ['http://localhost:8081/app/*'], appIndex: 0, flowIndex: 1, flowName: 'Wizard' };
+const from7 = { tab: { id: 7 } }, fromOptions = { tab: { id: 3 } };
+const a = { action: 'fill', selector: "[id$=':a']", value: '1' }, b = { action: 'click', selector: "[id$=':b']" };
+let n;
+
+// ---- one recording, start to stop; the blocks share state and run in order ----
+
+test('start', async () => {
+  await clean();
+  eq(await msg(start, fromOptions), { ok: true });
+  eq(await rec(), { state: 'recording', tabId: 7, fromTabId: 3, appIndex: 0, flowIndex: 1, flowName: 'Wizard', steps: [], fragile: [] });
+  ok(calls.some((c) => same(c.files, ['selectors.js', 'recorder.js'])) && calls.some((c) => c.func && same(c.args, [0])), 'injects and starts the recorder');
+  eq(await msg(start, fromOptions), { ok: false, error: 'A recording is already in progress.' });
+});
+
+test('steps', async () => {
+  // two steps a few ms apart both land, in order
+  const [ra, rb] = await Promise.all([msg({ type: 'runbook:recordStep', step: a }, from7), msg({ type: 'runbook:recordStep', step: b }, from7)]);
+  eq([ra.count, rb.count], [1, 2]); eq((await rec()).steps, [a, b]);
+
+  // replaceLast only when action and selector match the stored last step
+  await msg({ type: 'runbook:recordStep', step: { ...a, value: '12' }, replaceLast: true }, from7);
+  eq((await rec()).steps.length, 3);
+  const a2 = { ...a, value: '123' };
+  await msg({ type: 'runbook:recordStep', step: a2, replaceLast: true, fragile: true }, from7);
+  eq((await rec()).steps.length, 3); eq((await rec()).steps[2], a2); eq((await rec()).fragile, [2]);
+
+  eq(await msg({ type: 'runbook:recordStep', step: b }, { tab: { id: 99 } }), { ok: false });
+});
+
+test('a fresh worker instance keeps the session', async () => {
+  await boot();
+  eq((await msg({ type: 'runbook:recordStep', step: b }, from7)).count, 4);
+});
+
+test('page loads', async () => {
+  probeResult = false; await fireUpdated(7, { status: 'complete' }); await fireUpdated(7, { status: 'complete' });
+  eq((await rec()).steps.filter((s) => s.action === 'waitForNavigation').length, 1);
+  ok(calls.at(-1).func && same(calls.at(-1).args, [5]), 're-injects with the step count');
+  probeResult = true; n = (await rec()).steps.length;
+  await fireUpdated(7, { status: 'complete' }); eq((await rec()).steps.length, n, 'recorder still alive: no new document');
+  await fireUpdated(8, { status: 'complete' }); eq((await rec()).steps.length, n, 'another tab');
+  await fireUpdated(7, { status: 'loading' }); eq((await rec()).steps.length, n, 'not complete');
+});
+
+test('guards while recording', async () => {
+  eq(await msg({ type: 'runbook:runFlowInApp', urlPatterns: start.urlPatterns, flow: { steps: [b] }, flows: [] }, fromOptions),
+     { ok: false, error: 'A recording is in progress in this tab. Stop it first.' });
+  eq((await msg({ type: 'runbook:pickElement', urlPatterns: start.urlPatterns }, fromOptions)).error,
+     'A recording is in progress in this tab. Stop it first.');
+});
+
+test('stop', async () => {
+  calls = [];
+  eq(await msg({ type: 'runbook:recordStop' }, from7), { ok: true });
+  eq((await rec()).state, 'done'); eq((await rec()).steps.length, n);
+  ok(updates.some((u) => u.tabId === 3 && u.props.active === true), 'focus goes back to the options tab');
+  ok(calls.some((c) => c.target.tabId === 7 && c.func), 'tears the recorder down in the page');
+  eq(await msg({ type: 'runbook:recordStep', step: b }, from7), { ok: false }, 'no steps after stop');
+  eq(await msg(start, fromOptions), { ok: true }, 'a done session does not block a new start');
+});
+
+// ---- each from a clean stub ----
+
+test('no matching tab', async () => {
+  await clean();
+  openTabs = [];
+  eq(await msg(start, fromOptions),
+     { ok: false, error: "No open tab matches this app's URL patterns. Open the app in a tab, then record again." });
+  eq(await rec(), undefined);
+});
+
+test('missing permission', async () => {
+  await clean();
+  hasAccess = false;
+  eq(await msg(start, fromOptions),
+     { ok: false, error: 'Runbook has no access to http://localhost:8081. Allow it when prompted, then record again.' });
+  eq(await rec(), undefined);
+});
+
+test('a flow running in the tab', async () => {
+  await clean();
+  msg({ type: 'runbook:runFlowInApp', urlPatterns: start.urlPatterns, flow: { steps: [b] }, flows: [] }, fromOptions);
+  await tick();
+  eq(await msg(start, fromOptions), { ok: false, error: 'A flow is running in that tab. Wait for it to finish, then record.' });
+  eq(await rec(), undefined);
+});
+
+test('injection failing on start', async () => {
+  await clean();
+  injectError = 'boom';
+  const r = await msg(start, fromOptions);
+  ok(r.ok === false && /boom/.test(r.error), 'returns the error');
+  eq(await rec(), undefined);
+});
+
+test('injection failing on a page load', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  await msg({ type: 'runbook:recordStep', step: a }, from7);
+  injectError = 'boom'; probeResult = false;
+  await fireUpdated(7, { status: 'complete' });
+  const r = await rec();
+  eq(r.state, 'done');
+  ok(r.error.startsWith('Recording stopped:'), 'error says the recording stopped');
+  eq(r.steps, [a], 'steps kept');
+});
+
+test('the recorded tab closes', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  await fireRemoved(8); eq((await rec()).state, 'recording', 'another tab');
+  await fireRemoved(7);
+  const r = await rec();
+  eq(r.state, 'done'); eq(r.error, 'The recorded tab was closed.');
+});
+
+test('recordStop with no session', async () => {
+  await clean();
+  eq(await msg({ type: 'runbook:recordStop' }, from7), { ok: true });
+  eq(sessionStore, {}); eq(calls, []);
+});
+
+test('recording messages answer even when storage fails', async () => {
+  await clean();
+  sessionBroken = true;
+  eq(await msg({ type: 'runbook:recordStep', step: a }, from7), { ok: false });
+  eq(await msg({ type: 'runbook:recordStop' }, from7), { ok: true });
+  eq(await msg(start, fromOptions), { ok: false, error: 'storage unavailable' });
+});
+
+report();
+</script>
+</body>
+</html>
