@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>running</title>
+</head>
+<body>
+<input id="form:panel:firstName">
+<input type="radio" name="form:taxSel" id="form:taxSel:0">
+<label for="form:taxSel:0">Yes</label>
+<button id="form:j_id_2j">Go</button>
+<!-- two anonymous wrappers, so the picker's snapping does not climb to the section -->
+<section id="plain"><div><div><span>x</span></div></div></section>
+<input id="plainId">
+<input name="form:email">
+<button id="form:save"><span>Save</span></button>
+<pre id="out"></pre>
+<script src="harness.js"></script>
+<script>
+const firstName = document.getElementById('form:panel:firstName');
+const radio = document.getElementById('form:taxSel:0');
+const label = document.querySelector('label');
+const jidButton = document.getElementById('form:j_id_2j');
+const span = document.querySelector('#plain span');
+const plainId = document.getElementById('plainId');
+const email = document.querySelector("[name='form:email']");
+const saveButton = document.getElementById('form:save');
+const saveSpan = saveButton.querySelector('span');
+
+// background.js registers its listeners at top level, so loading it needs these to exist.
+const stub = {
+  runtime: { onMessage: { addListener() {} } },
+  tabs: { onUpdated: { addListener() {} }, onRemoved: { addListener() {} } },
+};
+
+test('picker', async () => {
+  const runPicker = await loadReturning('background.js', stub, 'runPicker');
+  // pickElement injects selectors.js before every picker run, so do the same here.
+  async function pick(el) {
+    await load('selectors.js', {});
+    const result = runPicker();
+    el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    return result;
+  }
+  eq(await pick(firstName), { ok: true, selector: "[id$=':firstName']", tag: 'input' });
+  eq(await pick(radio),     { ok: true, selector: "[id$=':taxSel:0']", tag: 'input' });
+  eq(await pick(label),     { ok: true, selector: "label[for$=':taxSel:0']", tag: 'label' });
+  eq(await pick(jidButton), { ok: true, selector: "[id='form:j_id_2j']", tag: 'button' });
+  eq(await pick(span),      { ok: true, selector: '#plain > div > div > span', tag: 'span' });
+  eq(await pick(plainId),   { ok: true, selector: '#plainId', tag: 'input' });
+  eq(await pick(email),     { ok: true, selector: "[name$=':email']", tag: 'input' });
+});
+
+test('selectors.js', async () => {
+  await load('selectors.js', {});
+  const S = window.__runbookSel;
+  eq(S.best(firstName), "[id$=':firstName']");
+  eq(S.stable(firstName), "[id$=':firstName']");
+  eq(S.stable(jidButton), null);
+  eq(S.stable(span), null);
+  eq(S.stable(plainId), '#plainId');
+  eq(S.snap([saveSpan, saveButton, document.body]), 1); // the span has no stable selector, the button does
+  await load('selectors.js', {}); ok(window.__runbookSel === S, 'second load is a no-op');
+});
+
+report();
+</script>
+</body>
+</html>
