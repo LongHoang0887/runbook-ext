@@ -13,6 +13,11 @@
 <label for="form:taxSel:0">Yes</label>
 <input type="radio" name="form:taxSel" id="form:taxSel:1">
 <label for="form:taxSel:1">No</label>
+<!-- bal-* web-component markup: each input wrapped in its own label; the question's label points at
+     the first option -->
+<label for="bal-field-3-ctrl">Do you live here?</label>
+<label><input type="radio" name="domicile" id="bal-field-3-ctrl"><span>Yes</span></label>
+<label><input type="radio" name="domicile" id="bal-field-3-ctrl-1"><span>No</span></label>
 <p>Order complete</p>
 <pre id="out"></pre>
 <script src="harness.js"></script>
@@ -54,6 +59,12 @@ test('runner', async () => {
   ok(clicked === yesLabel, 'radioByLabel clicks the label');
   eq(await step({ action: 'radioByLabel', group: 'taxSel', label: 'Maybe', timeoutMs: 200 }),
      { ok: false, error: 'No radio option "Maybe" in group: taxSel' });
+  eq(await step({ action: 'radioByLabel', group: 'domicile', label: 'No' }), { ok: true });
+  ok(document.getElementById('bal-field-3-ctrl-1').checked, 'wrapping label selects the second option');
+  eq(await step({ action: 'radioByLabel', group: 'domicile', label: 'Yes' }), { ok: true });
+  ok(document.getElementById('bal-field-3-ctrl').checked, 'wrapping label selects the first option');
+  eq(await step({ action: 'radioByLabel', group: 'domicile', label: 'Do you live here?', timeoutMs: 200 }),
+     { ok: false, error: 'No radio option "Do you live here?" in group: domicile' });
   eq(await step({ action: 'expectText', text: 'order complete' }), { ok: true });
 });
 

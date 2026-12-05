@@ -24,11 +24,26 @@
   <button id="form:j_id_2j" class="ui-button" type="button"><span class="ui-icon"></span> <span class="ui-button-text">  Continue </span></button>
   <button id="form:j_id_2k" type="button">Delete</button>
   <button id="form:j_id_2m" type="button">Delete</button>
+  <!-- product cards: each Select is shown only while its card is hovered -->
+  <div class="card"><button id="form:j_id_4a" type="button">Select</button></div>
+  <div class="card" style="display:none"><button id="form:j_id_4b" type="button">Select</button></div>
   <div id="card" style="cursor:pointer"><span id="cardText">Open</span></div>
   <p id="plainText">Just text</p>
   <div id="form:cbMenu" class="ui-selectcheckboxmenu ui-widget"><label class="ui-selectcheckboxmenu-label" style="cursor:pointer">Choose</label></div>
   <label id="plainLabel">Note</label>
 </form>
+<!-- bal-* web-component markup in an Angular form: counter ids, formcontrolname hosts -->
+<app-radio-input formcontrolname="domicile">
+  <label for="bal-field-3-ctrl">Do you live here?</label>
+  <label class="bal-radio__label"><input type="radio" name="domicile" id="bal-field-3-ctrl"><span id="balYes">Yes</span></label>
+  <label class="bal-radio__label"><input type="radio" name="domicile" id="bal-field-3-ctrl-1"><span id="balNo">No</span></label>
+</app-radio-input>
+<app-date-picker formcontrolname="birthdate"><input id="bal-field-2-ctrl" type="text" data-testid="bal-date-input"><input type="date" name="bal-da-0" tabindex="-1" aria-hidden="true"></app-date-picker>
+<app-select formcontrolname="maritalStatus">
+  <button type="button" role="option" id="bal-selopt-1" data-label="Married"><span id="marriedText">Married</span></button>
+  <button type="button" role="option" id="bal-selopt-2" data-label="Single">Single</button>
+</app-select>
+<input id="mat-input-3" type="text">
 <div id="form:salutation_panel" class="ui-selectonemenu-panel"><div class="ui-selectonemenu-filter-container"><input id="form:salutation_filter" class="ui-selectonemenu-filter" type="text"></div><ul><li class="ui-selectonemenu-item" data-label="Mrs">Mrs</li></ul></div>
 <div id="form:cbMenu_panel" class="ui-selectcheckboxmenu-panel"><div class="ui-selectcheckboxmenu-filter-container"><input id="form:cbMenu_filter" type="text"></div></div>
 <span id="form:zipCity_panel" class="ui-autocomplete-panel"><ul><li class="ui-autocomplete-item">8000 Zürich</li></ul></span>
@@ -51,7 +66,8 @@ const nextSpan = document.querySelector("[id='form:nextButton'] .ui-button-text"
 const continueSpan = document.querySelector("[id='form:j_id_2j'] .ui-button-text");
 
 const I = (type, el, state) => window.__runbookRecorder.interpret(type, el, state);
-const st = () => ({ last: null, acDirty: null, pw: new WeakSet() });
+const st = () => ({ last: null, acDirty: null, pw: new WeakSet(), entered: new WeakMap() });
+const birthdate = $('bal-field-2-ctrl');
 
 // Stands in for the background: records every message and answers recordStep with the
 // number of steps so far, the way the session will.
@@ -152,6 +168,7 @@ test('buttons', () => {
   eq(cbt, { step: { action: 'clickByText', text: 'Continue' } }, 'generated id, unique text');
   ok(window.__runbookSel.findByText(null, cbt?.step?.text) === $('form:j_id_2j'), 'runner finds the same button');
   eq(I('click', $('form:j_id_2k'), st()), { step: { action: 'click', selector: "[id='form:j_id_2k']" }, fragile: true }, 'generated id, shared text');
+  eq(I('click', $('form:j_id_4a'), st()), { step: { action: 'click', selector: "[id='form:j_id_4a']" }, fragile: true }, 'text shared with a hidden button');
 });
 
 test('focus-only clicks, generic clicks, noise', () => {
@@ -166,6 +183,30 @@ test('labels without a control', () => {
   const r = I('click', cbLabel, st());
   ok(r && r.step.action === 'click' && document.querySelector(r.step.selector)?.contains(cbLabel), 'interactive label records a click');
   eq(I('click', $('plainLabel'), st()), null, 'plain label');
+});
+
+test('wrapped radios: the wrapping label names the option', () => {
+  eq(I('click', $('balNo'), st()), { step: { action: 'radioByLabel', group: 'domicile', label: 'No' } }, 'second option');
+  // The question's label points at the first option; it must not become the option's label.
+  eq(I('click', $('bal-field-3-ctrl'), st()), { step: { action: 'radioByLabel', group: 'domicile', label: 'Yes' } }, 'first option');
+});
+
+test('masked field: recorded when focus leaves', () => {
+  let s = st(); birthdate.value = '';
+  I('focusin', birthdate, s); birthdate.value = '15.03.1990';
+  eq(I('focusout', birthdate, s), { step: { action: 'fill', selector: "[formcontrolname='birthdate'] input[data-testid='bal-date-input']", value: '15.03.1990' } }, 'changed without input events');
+  I('focusin', birthdate, s);
+  eq(I('focusout', birthdate, s), null, 'left unchanged');
+  eq(I('focusout', birthdate, st()), null, 'never focused');
+  s = st(); I('focusin', firstName, s); firstName.value = 'Ann';
+  s.last = I('input', firstName, s).step;
+  eq(I('focusout', firstName, s), null, 'input events already recorded it');
+});
+
+test('Angular forms: formcontrolname over counter ids', () => {
+  eq(I('click', $('marriedText'), st()), { step: { action: 'click', selector: "[formcontrolname='maritalStatus'] [data-label='Married']" } }, 'select option');
+  $('mat-input-3').value = 'x';
+  eq(I('input', $('mat-input-3'), st()), { step: { action: 'fill', selector: "[id='mat-input-3']", value: 'x' }, fragile: true }, 'counter id alone is fragile');
 });
 
 test('Enter', () => {
@@ -284,6 +325,22 @@ test('Esc keeps a half-typed autocomplete value, then stops', async () => {
   await R().escapeKey();
   eq(sent.at(-1), { type: 'runbook:recordStop' }, 'nothing pending: only recordStop');
   eq(sent.length, n + 3);
+  R().stop();
+});
+
+test('Esc keeps a masked value, then stops', async () => {
+  R().start(0);
+  birthdate.value = '';
+  birthdate.focus(); // untrusted, so the listener ignores it; handle stands in for the real one
+  await R().handle('focusin', birthdate);
+  birthdate.value = '01.02.2000';
+  const n = sent.length;
+  await R().escapeKey();
+  eq(sent.slice(n), [
+    { type: 'runbook:recordStep', step: { action: 'fill', selector: "[formcontrolname='birthdate'] input[data-testid='bal-date-input']", value: '01.02.2000' } },
+    { type: 'runbook:recordStop' },
+  ], 'fill stored before recordStop');
+  birthdate.blur();
   R().stop();
 });
 

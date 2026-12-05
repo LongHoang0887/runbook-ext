@@ -14,6 +14,11 @@
 <input id="plainId">
 <input name="form:email">
 <button id="form:save"><span>Save</span></button>
+<!-- Angular reactive form with counter-based ids -->
+<app-input-text formcontrolname="lastName"><input id="bal-field-8-ctrl" name="bal-input-1"></app-input-text>
+<app-select formcontrolname="maritalStatus"><button id="bal-selopt-1" data-label="Married">Married</button><button id="bal-selopt-2" data-label="Single">Single</button></app-select>
+<input id="mat-input-3">
+<input id="global-nav-2">
 <pre id="out"></pre>
 <script src="harness.js"></script>
 <script>
@@ -61,6 +66,13 @@ test('selectors.js', async () => {
   eq(S.stable(span), null);
   eq(S.stable(plainId), '#plainId');
   eq(S.snap([saveSpan, saveButton, document.body]), 1); // the span has no stable selector, the button does
+  const $ = (id) => document.getElementById(id);
+  eq(S.stable($('bal-field-8-ctrl')), "[formcontrolname='lastName'] input", 'formcontrolname host over a counter id');
+  eq(S.best($('bal-field-8-ctrl')), "[formcontrolname='lastName'] input");
+  eq(S.stable($('bal-selopt-1')), "[formcontrolname='maritalStatus'] [data-label='Married']", 'option by data-label');
+  eq(S.stable($('mat-input-3')), null, 'Material counter id is not stable');
+  eq(S.best($('mat-input-3')), "[id='mat-input-3']", 'but still pickable');
+  eq(S.stable($('global-nav-2')), '#global-nav-2', 'a name merely containing "bal" is not generated');
   await load('selectors.js', {}); ok(window.__runbookSel === S, 'second load is a no-op');
 });
 

@@ -95,7 +95,7 @@
   // browser's own click on the input, so the step depends on the input alone and the
   // repeat is dropped as a duplicate of the last step.
   function radio(input, state) {
-    const label = (input.id && document.querySelector(`label[for='${CSS.escape(input.id)}']`)) || input.closest('label');
+    const label = S.radioLabel(input);
     const group = (input.name || '').split(':').pop();
     // findRadioLabel is the runner's own lookup: only record radioByLabel if it replays here.
     const out = group && !S.AUTO.test(group) && label && S.findRadioLabel(group, label.textContent) === label
@@ -114,7 +114,9 @@
   }
 
   // Buttons and links: a stable selector, else the text when it singles the button out
-  // the way the runner's findByText will, else whatever best() can do.
+  // the way the runner's findByText will, else whatever best() can do. Hidden buttons with
+  // the same text count too: one revealed only on hover is the sole visible match while
+  // the author clicks it and none at all on replay, where `click` still reaches it.
   function button(target) {
     const el = target.closest(S.BUTTONISH);
     if (!el) return null;
@@ -123,7 +125,7 @@
     if (text) {
       const wanted = S.normText(text);
       const same = [...document.querySelectorAll(S.BUTTONISH)].filter((b) =>
-        S.normText(b instanceof HTMLInputElement ? b.value : b.textContent) === wanted && S.isVisible(b));
+        S.normText(b instanceof HTMLInputElement ? b.value : b.textContent) === wanted);
       if (same.length === 1 && S.findByText(null, text) === el) {
         return { step: { action: 'clickByText', text } };
       }
@@ -177,6 +179,7 @@
 
   function input(target, state) {
     if (!isTextField(target)) return null;
+    state.entered.delete(target); // input events record this field; focusout need not
     // A menu's filter field: its panel is built lazily and filters on keyup, so a `fill`
     // would fail or do nothing on replay. The item click records the pick.
     if (target.closest('.ui-selectonemenu-panel, .ui-selectcheckboxmenu-panel')) return null;
@@ -199,9 +202,27 @@
   // Typed into a p:autoComplete and left without picking: keep the text as a `type`,
   // which does not blur, so the widget does not clear it on replay.
   function focusout(target, state) {
-    if (state.acDirty !== target) return null;
-    state.acDirty = null;
-    return target.value.trim() ? on(target, 'type', { value: target.value }) : null;
+    if (state.acDirty === target) {
+      state.acDirty = null;
+      return target.value.trim() ? on(target, 'type', { value: target.value }) : null;
+    }
+    return masked(target, state);
+  }
+
+  // A masked field (the `bal-*` date input) cancels every keystroke and writes the value
+  // itself, so no input event fires. Note the value on focus; if it changed by the time
+  // focus leaves and no input event claimed the field, record the fill then.
+  function focusin(target, state) {
+    if (isTextField(target)) state.entered.set(target, target.value);
+    return null;
+  }
+
+  function masked(target, state) {
+    if (!state.entered.has(target)) return null;
+    const was = state.entered.get(target);
+    state.entered.delete(target);
+    if (target.value === was || target.closest('.ui-autocomplete')) return null;
+    return input(target, state);
   }
 
   function interpret(type, target, state) {
@@ -213,6 +234,7 @@
       case 'change': return change(target);
       case 'input': return input(target, state);
       case 'focusout': return focusout(target, state);
+      case 'focusin': return focusin(target, state);
       case 'enter': return on(target, 'pressKey', { key: 'Enter' });
       default: return null;
     }
@@ -220,7 +242,7 @@
 
   // --- session: listeners, bar, messages ---
 
-  const TYPES = ['click', 'input', 'change', 'keydown', 'focusout'];
+  const TYPES = ['click', 'input', 'change', 'keydown', 'focusin', 'focusout'];
 
   let active = false;
   let state = null;
@@ -319,10 +341,13 @@
     if (state === session && res && res.ok === true) showCount(res.count);
   }
 
-  // Esc does not move focus, so a value half-typed into a p:autoComplete would never reach
-  // the focusout rule. Record it as leaving the field would, then end the session.
+  // Esc does not move focus, so a value half-typed into a p:autoComplete or a masked field
+  // would never reach the focusout rule. Record it as leaving the field would, then end
+  // the session.
   async function escapeKey() {
     if (state?.acDirty) await handle('focusout', state.acDirty);
+    const field = document.activeElement;
+    if (field && state?.entered.has(field)) await handle('focusout', field);
     return send({ type: 'runbook:recordStop' });
   }
 
@@ -358,7 +383,7 @@
       return;
     }
     active = true;
-    state = { last: null, acDirty: null, pw: new WeakSet() };
+    state = { last: null, acDirty: null, pw: new WeakSet(), entered: new WeakMap() };
     markPasswords();
     typed = new WeakMap();
     drawBar(count);

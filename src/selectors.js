@@ -6,7 +6,10 @@
 (() => {
   if (window.__runbookSel) return;
 
-  const AUTO = /^j_id/i; // JSF auto-generated ids are unstable across deployments
+  // Generated ids that change between deployments or form edits: JSF's `j_id…`, and the
+  // page-order counters of `bal-*` web components (`bal-field-8-ctrl`, `bal-selopt-3`) and
+  // Angular Material (`mat-input-3`).
+  const AUTO = /j_id|\b(?:bal|mat)-[a-z-]+-\d/i;
 
   function unique(sel, el) {
     try {
@@ -43,6 +46,27 @@
     return last;
   }
 
+  function quote(v) {
+    return v.replace(/['\\]/g, '\\$&');
+  }
+
+  // Angular reactive forms name every control, and the name survives what renumbers the
+  // generated ids. It sits on the control itself or on the component wrapping it
+  // (`<app-input-text formcontrolname="lastName"><input>`); inside a select-like widget the
+  // option's data-label tells the options apart. A component can hold more than one of the
+  // tag (the `bal-*` date input keeps a hidden native one), so data-testid narrows it then.
+  function formControl(el) {
+    const own = el.getAttribute('formcontrolname');
+    if (own) return `[formcontrolname='${quote(own)}']`;
+    const host = el.parentElement && el.parentElement.closest('[formcontrolname]');
+    if (!host) return null;
+    const label = el.getAttribute('data-label');
+    let part = label ? `[data-label='${quote(label)}']` : el.tagName.toLowerCase();
+    const testid = el.getAttribute('data-testid');
+    if (!label && testid && host.querySelectorAll(part).length > 1) part += `[data-testid='${quote(testid)}']`;
+    return `[formcontrolname='${quote(host.getAttribute('formcontrolname'))}'] ${part}`;
+  }
+
   // Ordered best-first. Suffix matching on the id tail is what survives the surrounding
   // JSF container being renamed between deployments.
   function candidates(el) {
@@ -52,8 +76,10 @@
       const t = tail(id);
       if (id.includes(':') && t && !AUTO.test(t)) out.push(`[id$=':${t}']`);
       if (!id.includes(':') && !AUTO.test(id)) out.push('#' + CSS.escape(id));
-      out.push(`[id='${id}']`);
     }
+    const fc = formControl(el);
+    if (fc) out.push(fc);
+    if (id) out.push(`[id='${id}']`);
     if (el.tagName === 'LABEL' && el.getAttribute('for')) {
       const f = el.getAttribute('for');
       const t = tail(f);
@@ -88,9 +114,9 @@
   }
 
   // An attribute-based selector that will still match after a redeploy, or null when only
-  // the structural path or an auto-generated j_id would single the element out.
+  // the structural path or an auto-generated id would single the element out.
   function stable(el) {
-    return candidates(el).slice(0, -1).find((s) => unique(s, el) && !/j_id/i.test(s)) || null;
+    return candidates(el).slice(0, -1).find((s) => unique(s, el) && !AUTO.test(s)) || null;
   }
 
   // The runner's text and label matchers, kept here so the recorder can check a step
@@ -118,15 +144,22 @@
     return null;
   }
 
+  // The label naming one radio option. PrimeFaces keeps the input apart and links the
+  // option's label with `for`. `bal-*` web components wrap each input in its own label and points the
+  // question's label (`for`) at the first option, so a label wrapping only this radio wins.
+  function radioLabel(input) {
+    const wrap = input.closest('label');
+    if (wrap && wrap.querySelectorAll("input[type='radio']").length === 1) return wrap;
+    return input.id ? document.querySelector(`label[for='${CSS.escape(input.id)}']`) : null;
+  }
+
   // Find the <label> of a radio option by group name suffix + label text.
   function findRadioLabel(group, labelText) {
     const wanted = normText(labelText);
     for (const input of document.querySelectorAll("input[type='radio']")) {
       const name = input.name || '';
       if (!(name === group || name.endsWith(':' + group))) continue;
-      const label = input.id
-        ? document.querySelector(`label[for='${CSS.escape(input.id)}']`)
-        : null;
+      const label = radioLabel(input);
       if (label && normText(label.textContent) === wanted) return label;
     }
     return null;
@@ -134,6 +167,6 @@
 
   window.__runbookSel = {
     AUTO, unique, structural, tail, candidates, best, snap, stable,
-    BUTTONISH, normText, isVisible, findByText, findRadioLabel,
+    BUTTONISH, normText, isVisible, findByText, radioLabel, findRadioLabel,
   };
 })();
