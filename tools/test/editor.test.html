@@ -1,0 +1,163 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>running</title>
+</head>
+<body>
+<div role="tablist">
+  <button id="tabForm" type="button">Form</button>
+  <button id="tabJson" type="button">JSON</button>
+</div>
+<section id="panelForm"></section>
+<section id="panelJson" hidden><textarea id="editor"></textarea></section>
+<span id="msg"></span>
+<pre id="out"></pre>
+<script src="harness.js"></script>
+<script>
+// The two globals flow-editor.js takes from options.js: setEditorValue as there, and a say
+// that records what it was asked to show.
+const editor = document.getElementById('editor');
+const panelForm = document.getElementById('panelForm');
+const tabForm = document.getElementById('tabForm');
+const tabJson = document.getElementById('tabJson');
+function setEditorValue(text) {
+  editor.value = text;
+  editor.dispatchEvent(new Event('input'));
+}
+const said = [];
+function say(cls, text) { said.push([cls, text]); }
+
+// In-memory chrome. Session storage round-trips through JSON, as chrome.storage serializes,
+// and a remove fires onChanged as Chrome's does.
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const changed = new Set();
+const fire = (changes) => { for (const fn of changed) fn(clone(changes), 'session'); };
+const order = [];
+const sent = [];
+const stub = {
+  storage: {
+    session: {
+      data: {},
+      async get(key) { return key in this.data ? { [key]: clone(this.data[key]) } : {}; },
+      async remove(key) {
+        const oldValue = this.data[key];
+        delete this.data[key];
+        queueMicrotask(() => fire({ [key]: { oldValue } }));
+      },
+    },
+    onChanged: { addListener: (fn) => changed.add(fn) },
+  },
+  permissions: {
+    async request() { order.push('permissions.request'); return true; },
+  },
+  runtime: {
+    async sendMessage(m) { order.push('runtime.sendMessage'); sent.push(clone(m)); return { ok: true }; },
+  },
+};
+
+async function setSession(v) {
+  stub.storage.session.data.recording = clone(v);
+  fire({ recording: { newValue: v } });
+  await tick();
+}
+
+const s1 = { action: 'fill', selector: "[id$=':firstName']", value: 'Ada' };
+const s2 = { action: 'click', selector: "[id$=':next']" };
+const cfg = {
+  apps: [{
+    name: 'Local app',
+    urlPatterns: ['http://localhost:8081/app/*'],
+    flows: [
+      { name: 'Login', steps: [{ action: 'click', selector: "[id$=':login']" }] },
+      { name: 'Wizard', steps: [
+        { action: 'fill', selector: "[id$=':lastName']", value: 'Lovelace' },
+        { action: 'click', selector: "[id$=':continue']" },
+        { action: 'waitFor', selector: "[id$=':summary']" },
+      ] },
+    ],
+  }],
+};
+const done = (extra) => ({ state: 'done', tabId: 7, fromTabId: 3, appIndex: 0, flowIndex: 1, flowName: 'Wizard', steps: [s1, s2], fragile: [], ...extra });
+
+function reset(c) {
+  said.length = 0;
+  sent.length = 0;
+  delete stub.storage.session.data.recording;
+  tabForm.click();
+  setEditorValue(JSON.stringify(c, null, 2));
+}
+function selectFlow(i) {
+  const sel = panelForm.querySelector("select[aria-label='Flow']");
+  sel.value = String(i);
+  sel.dispatchEvent(new Event('change'));
+}
+
+test('a finished session present before the config has loaded is not applied early', async () => {
+  stub.storage.session.data.recording = done();
+  await load('flow-editor.js', stub); await tick();
+  ok(stub.storage.session.data.recording, 'still stored while the textarea is empty');
+  setEditorValue(JSON.stringify(cfg, null, 2)); await tick();
+  eq(JSON.parse(editor.value).apps[0].flows[1].steps.length, 5);
+  ok(!stub.storage.session.data.recording);
+  eq(said.at(-1), ['ok', 'Recorded 2 steps. Review them, then Save.']);
+});
+
+test('fragile step numbers are positions in the flow', async () => {
+  reset(cfg); await setSession(done({ fragile: [1] }));
+  eq(said.at(-1)[1], 'Recorded 2 steps. Review them, then Save. Check step 5: auto-generated selectors.');
+});
+
+test('the flow was renamed meanwhile: steps go to a new flow', async () => {
+  reset(cfg); await setSession(done({ flowName: 'Other' }));
+  const flows = JSON.parse(editor.value).apps[0].flows;
+  eq(flows.length, 3); eq(flows[2], { name: 'Recorded flow', steps: [s1, s2] }); eq(flows[1].steps.length, 3);
+});
+
+test('hand edits made on the JSON tab survive', async () => {
+  reset(cfg); tabJson.click();
+  const edited = structuredClone(cfg); edited.apps[0].name = 'Hand edited';
+  setEditorValue(JSON.stringify(edited)); await setSession(done());
+  const after = JSON.parse(editor.value);
+  eq(after.apps[0].name, 'Hand edited'); eq(after.apps[0].flows[1].steps.length, 5);
+});
+
+test('unparseable JSON keeps the session until it parses again', async () => {
+  reset(cfg); tabJson.click(); setEditorValue('{ broken'); await setSession(done());
+  ok(stub.storage.session.data.recording);
+  eq(said.at(-1), ['err', 'Recording finished, but the JSON is not valid. Fix it and the 2 recorded steps will be added.']);
+  setEditorValue(JSON.stringify(cfg)); tabForm.click(); await tick();
+  eq(JSON.parse(editor.value).apps[0].flows[1].steps.length, 5);
+});
+
+test('session error and empty recording', async () => {
+  reset(cfg); await setSession(done({ error: 'The recorded tab was closed.' }));
+  eq(said.at(-1), ['err', 'The recorded tab was closed. 2 recorded steps were kept.']);
+  reset(cfg); await setSession(done({ steps: [] })); eq(said.at(-1), ['ok', 'Nothing was recorded.']);
+});
+
+test('onChanged and a rebuild at the same moment apply the session once', async () => {
+  reset(cfg);
+  stub.storage.session.data.recording = done();
+  fire({ recording: { newValue: done() } });
+  tabForm.click(); // rebuild() reads the session too, before the first apply has removed it
+  await tick();
+  eq(JSON.parse(editor.value).apps[0].flows[1].steps.length, 5);
+});
+
+test('the button', async () => {
+  reset(cfg); selectFlow(0); order.length = 0;
+  const btn = () => [...panelForm.querySelectorAll('button')].find((b) => /Record|Stop/.test(b.textContent));
+  eq(btn().textContent, '● Record');
+  btn().click(); await tick();
+  eq(order, ['permissions.request', 'runtime.sendMessage']);
+  eq(sent.at(-1), { type: 'runbook:recordStart', urlPatterns: ['http://localhost:8081/app/*'], appIndex: 0, flowIndex: 0, flowName: 'Login' });
+  await setSession({ ...done(), state: 'recording' });
+  eq(btn().textContent, '■ Stop');
+  btn().click(); await tick(); eq(sent.at(-1), { type: 'runbook:recordStop' });
+});
+
+report();
+</script>
+</body>
+</html>

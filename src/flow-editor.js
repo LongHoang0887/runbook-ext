@@ -215,6 +215,145 @@
     });
   }
 
+  // ---------- record from the editor ----------
+
+  // The background keeps the recording session in chrome.storage.session under 'recording'.
+  // This page only starts and stops it, and consumes a finished ('done') one by appending
+  // its steps to the flow it was started from.
+  let isRecording = false; // a session in state 'recording' exists: the button reads Stop
+  let loaded = false; // rebuild() has parsed a real config at least once
+
+  // Same gesture rule as pickInto: callers must await nothing before calling this, so that
+  // chrome.permissions.request() stays the first await in the click.
+  async function requestAppAccess(app, forWhat) {
+    const origins = originPatterns(app);
+    if (!origins.length) {
+      say('err', 'Add an http(s) URL pattern for this app first — Record needs to know which site to use.');
+      return false;
+    }
+    let granted;
+    try {
+      granted = await chrome.permissions.request({ origins });
+    } catch (e) {
+      say('err', `Could not request access: ${e.message}`);
+      return false;
+    }
+    if (!granted) {
+      say('err', `Runbook needs access to the app to ${forWhat}.`);
+      return false;
+    }
+    return true;
+  }
+
+  async function startRecording() {
+    const app = currentApp();
+    const flow = currentFlow();
+    if (!flow) return;
+    if (!(await requestAppAccess(app, 'record there'))) return;
+    const res = await chrome.runtime.sendMessage({
+      type: 'runbook:recordStart',
+      urlPatterns: app.urlPatterns || [],
+      appIndex: appIdx,
+      flowIndex: flowIdx,
+      flowName: flow.name || '',
+    });
+    if (res?.ok) say('ok', 'Recording in the app tab. Press Stop in the page bar, or Esc, when you are done.');
+    else say('err', res?.error || 'Recording could not start.');
+  }
+
+  function stopRecording() {
+    return chrome.runtime.sendMessage({ type: 'runbook:recordStop' });
+  }
+
+  // Syncs run one after another, each reading storage afresh. The onChanged event and a
+  // rebuild() can both ask for one at nearly the same moment; queueing them means the
+  // second read happens after the first apply removed the session, so it is applied once.
+  let syncQueue = Promise.resolve();
+  function syncRecording() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return; // plain-http preview
+    const run = syncQueue.then(syncOnce);
+    syncQueue = run.catch(() => {}); // keep the queue alive; the rejection still surfaces via run
+    return run;
+  }
+
+  async function syncOnce() {
+    const { recording: session } = await chrome.storage.session.get('recording');
+    const now = session?.state === 'recording';
+    if (now !== isRecording) {
+      isRecording = now;
+      if (loaded && active === 'form') render();
+    }
+    // Before the first real config is parsed, model is still the empty placeholder and
+    // options.js is about to overwrite the textarea, so applying now would lose the steps.
+    if (session?.state === 'done' && loaded) await applyRecording(session);
+  }
+
+  async function applyRecording(session) {
+    const steps = session.steps || [];
+    const n = steps.length;
+    const s = n === 1 ? '' : 's';
+    if (!n) {
+      await chrome.storage.session.remove('recording');
+      if (session.error) say('err', session.error);
+      else say('ok', 'Nothing was recorded.');
+      return;
+    }
+
+    // Parse the textarea rather than trusting model: with the JSON tab showing it may hold
+    // hand edits that model never saw, and write() would overwrite them.
+    let parsed;
+    try {
+      parsed = JSON.parse(editor.value);
+    } catch {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed?.apps)) {
+      // Left in storage: the next rebuild() that parses applies it.
+      say('err', `Recording finished, but the JSON is not valid. Fix it and the ${n} recorded step${s} will be added.`);
+      return;
+    }
+    model = parsed;
+
+    // The flow it was started from, unless it was deleted or renamed meanwhile; then a new
+    // flow (in a new app, if the app is gone too) so the steps are never dropped.
+    let app = model.apps[session.appIndex];
+    let flow = app?.flows?.[session.flowIndex];
+    let offset = 0;
+    if (flow && (flow.name || '') === session.flowName) {
+      offset = (flow.steps ||= []).length;
+      flow.steps.push(...steps);
+      appIdx = session.appIndex;
+      flowIdx = session.flowIndex;
+    } else {
+      flow = { name: 'Recorded flow', steps };
+      if (app) {
+        (app.flows ||= []).push(flow);
+        appIdx = session.appIndex;
+      } else {
+        app = { name: 'Recorded app', urlPatterns: [], flows: [flow] };
+        model.apps.push(app);
+        appIdx = model.apps.length - 1;
+      }
+      flowIdx = app.flows.length - 1;
+    }
+    write();
+    if (active === 'form') render();
+    await chrome.storage.session.remove('recording');
+
+    const nums = (session.fragile || []).map((i) => offset + i + 1);
+    const check = nums.length
+      ? ` Check step${nums.length === 1 ? '' : 's'} ${nums.join(', ')}: auto-generated selectors.`
+      : '';
+    if (session.error) say('err', `${session.error} ${n} recorded step${s} ${n === 1 ? 'was' : 'were'} kept.${check}`);
+    else say('ok', `Recorded ${n} step${s}. Review them, then Save.${check}`);
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'session' && 'recording' in changes) syncRecording();
+    });
+  }
+
   let uid = 0;
   function fieldNode(step, f) {
     const id = 'fld' + ++uid;
@@ -474,6 +613,15 @@
             title: 'Run this flow, as edited, in an open tab matching the URL patterns',
             onclick: runCurrentFlow,
           }),
+          h('button', {
+            class: isRecording ? 'ghost rec' : 'ghost',
+            type: 'button',
+            text: isRecording ? '■ Stop' : '● Record',
+            title: isRecording
+              ? 'Stop recording and add the recorded steps to the flow'
+              : 'Record clicks and typing in an open tab matching the URL patterns, as steps at the end of this flow',
+            onclick: isRecording ? stopRecording : startRecording,
+          }),
         ]
       )
     );
@@ -559,6 +707,8 @@
     flowIdx = Math.min(flowIdx, Math.max(0, f.length - 1));
     clearOwnError();
     render();
+    loaded = true;
+    syncRecording(); // applies a finished recording once a real config is here, or once the JSON is fixed
     return true;
   }
 
