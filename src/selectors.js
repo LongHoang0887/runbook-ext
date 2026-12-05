@@ -93,5 +93,47 @@
     return candidates(el).slice(0, -1).find((s) => unique(s, el) && !/j_id/i.test(s)) || null;
   }
 
-  window.__runbookSel = { AUTO, unique, structural, tail, candidates, best, snap, stable };
+  // The runner's text and label matchers, kept here so the recorder can check a step
+  // against exactly the logic that will replay it.
+  const BUTTONISH = "button, a, input[type='button'], input[type='submit'], .ui-button, [role='button']";
+
+  function isVisible(el) {
+    return el.getClientRects().length > 0;
+  }
+
+  function normText(s) {
+    return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  // Find a clickable element by its visible text.
+  function findByText(selector, text, match) {
+    const wanted = normText(text);
+    const candidates = document.querySelectorAll(selector || BUTTONISH);
+    for (const el of candidates) {
+      const label =
+        el instanceof HTMLInputElement ? normText(el.value) : normText(el.textContent);
+      const hit = match === 'contains' ? label.includes(wanted) : label === wanted;
+      if (hit && isVisible(el)) return el;
+    }
+    return null;
+  }
+
+  // Find the <label> of a radio option by group name suffix + label text.
+  function findRadioLabel(group, labelText) {
+    const wanted = normText(labelText);
+    for (const input of document.querySelectorAll("input[type='radio']")) {
+      const name = input.name || '';
+      if (!(name === group || name.endsWith(':' + group))) continue;
+      const label = input.id
+        ? document.querySelector(`label[for='${CSS.escape(input.id)}']`)
+        : null;
+      if (label && normText(label.textContent) === wanted) return label;
+    }
+    return null;
+  }
+
+  window.__runbookSel = {
+    AUTO, unique, structural, tail, candidates, best, snap, stable,
+    BUTTONISH, normText, isVisible, findByText, findRadioLabel,
+  };
 })();

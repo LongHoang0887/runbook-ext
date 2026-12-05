@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>running</title>
+</head>
+<body>
+<button style="display:none">Continue</button>
+<button>Continue</button>
+<ul><li class="opt">Vietnam</li></ul>
+<!-- p:selectOneRadio markup: the inputs carry the group name, the labels the text -->
+<input type="radio" name="form:taxSel" id="form:taxSel:0">
+<label for="form:taxSel:0">Yes</label>
+<input type="radio" name="form:taxSel" id="form:taxSel:1">
+<label for="form:taxSel:1">No</label>
+<p>Order complete</p>
+<pre id="out"></pre>
+<script src="harness.js"></script>
+<script>
+const [hiddenContinue, visibleContinue] = document.querySelectorAll('button');
+const vietnam = document.querySelector('li.opt');
+const yesLabel = document.querySelector("label[for='form:taxSel:0']");
+const noLabel = document.querySelector("label[for='form:taxSel:1']");
+
+// Listeners on the targets themselves: a click on a label is re-dispatched to its radio,
+// so a document-level listener would see the input last.
+let clicked = null;
+for (const el of [hiddenContinue, visibleContinue, vietnam, yesLabel, noLabel]) {
+  el.addEventListener('click', () => { clicked = el; });
+}
+
+// content.js answers steps through the listener it registers on load; keep it and call it
+// the way chrome.runtime would.
+let listener = null;
+const stub = { runtime: { onMessage: { addListener(fn) { listener = fn; } } } };
+function step(s) {
+  return new Promise((resolve) => listener({ type: 'runbook:step', step: s }, {}, resolve));
+}
+
+test('runner', async () => {
+  // ensureInjected injects selectors.js ahead of content.js, so do the same here.
+  await load('selectors.js', {});
+  await load('content.js', stub);
+
+  clicked = null;
+  eq(await step({ action: 'clickByText', text: 'Continue' }), { ok: true });
+  ok(clicked === visibleContinue, 'clickByText skips the hidden match');
+  eq(await step({ action: 'clickByText', text: 'contin', match: 'contains' }), { ok: true });
+  eq(await step({ action: 'clickByText', text: 'Vietnam', selector: 'li.opt' }), { ok: true });
+  eq(await step({ action: 'clickByText', text: 'Vietnam', timeoutMs: 200 }),
+     { ok: false, error: 'No visible element with text: Vietnam' });
+  clicked = null;
+  eq(await step({ action: 'radioByLabel', group: 'taxSel', label: 'Yes' }), { ok: true });
+  ok(clicked === yesLabel, 'radioByLabel clicks the label');
+  eq(await step({ action: 'radioByLabel', group: 'taxSel', label: 'Maybe', timeoutMs: 200 }),
+     { ok: false, error: 'No radio option "Maybe" in group: taxSel' });
+  eq(await step({ action: 'expectText', text: 'order complete' }), { ok: true });
+});
+
+test('selectors.js matchers', async () => {
+  const S = window.__runbookSel;
+  ok(S.findByText(null, 'Continue') === visibleContinue, 'findByText');
+  ok(S.findRadioLabel('taxSel', 'No') === noLabel, 'findRadioLabel');
+  eq(S.normText('  A \n b '), 'a b', 'normText');
+  ok(document.querySelectorAll(S.BUTTONISH).length >= 2, 'BUTTONISH');
+});
+
+report();
+</script>
+</body>
+</html>

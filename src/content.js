@@ -3,6 +3,7 @@
 (() => {
   if (window.__runbookInjected) return;
   window.__runbookInjected = true;
+  const { normText, isVisible, findByText, findRadioLabel } = window.__runbookSel;
 
   const DEFAULT_TIMEOUT_MS = 5000;
   const POLL_INTERVAL_MS = 100;
@@ -23,43 +24,6 @@
 
   function waitForSelector(selector, timeoutMs) {
     return pollFor(() => document.querySelector(selector), timeoutMs);
-  }
-
-  function isVisible(el) {
-    return el.getClientRects().length > 0;
-  }
-
-  function normText(s) {
-    return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  }
-
-  // Find a clickable element by its visible text.
-  function findByText(selector, text, match) {
-    const wanted = normText(text);
-    const candidates = document.querySelectorAll(
-      selector || "button, a, input[type='button'], input[type='submit'], .ui-button, [role='button']"
-    );
-    for (const el of candidates) {
-      const label =
-        el instanceof HTMLInputElement ? normText(el.value) : normText(el.textContent);
-      const hit = match === 'contains' ? label.includes(wanted) : label === wanted;
-      if (hit && isVisible(el)) return el;
-    }
-    return null;
-  }
-
-  // Find the <label> of a radio option by group name suffix + label text.
-  function findRadioLabel(group, labelText) {
-    const wanted = normText(labelText);
-    for (const input of document.querySelectorAll("input[type='radio']")) {
-      const name = input.name || '';
-      if (!(name === group || name.endsWith(':' + group))) continue;
-      const label = input.id
-        ? document.querySelector(`label[for='${CSS.escape(input.id)}']`)
-        : null;
-      if (label && normText(label.textContent) === wanted) return label;
-    }
-    return null;
   }
 
   // Set a value the way frameworks (React/Angular/JSF+ajax) can observe.
