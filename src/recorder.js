@@ -15,6 +15,10 @@
   ]);
   const INTERACTIVE = '[role], [onclick], [tabindex], summary, .ui-widget';
 
+  // The query last typed into each p:autoComplete input. The widget may clear or rewrite
+  // the field on blur before the suggestion click arrives, so the pick cannot read it then.
+  const typed = new WeakMap();
+
   // Labels, picks and texts keep their case; the runner lower-cases when it compares.
   function clean(s) {
     return String(s || '').replace(/\s+/g, ' ').trim();
@@ -56,7 +60,9 @@
     const input = widgetOf(item.closest('.ui-autocomplete-panel'), '_input') || state.acDirty;
     if (!input) return null;
     state.acDirty = null;
-    const out = on(input, 'autoComplete', { value: input.value, pick: clean(item.textContent) });
+    const value = typed.has(input) ? typed.get(input) : input.value;
+    typed.delete(input);
+    const out = on(input, 'autoComplete', { value, pick: clean(item.textContent) });
     // Pressing the suggestion blurs the input first, which already recorded a `type`.
     if (state.last && state.last.action === 'type' && state.last.selector === out.step.selector) {
       out.replaceLast = true;
@@ -128,7 +134,9 @@
   function focusOnly(target) {
     if (target.closest('input, select, textarea, option')) return true;
     const label = target.closest('label');
-    return !!label && !(label.control instanceof HTMLInputElement && label.control.type === 'radio');
+    // A label without a control can be a widget trigger (p:selectCheckboxMenu), so it is
+    // left to the generic rule.
+    return !!label && !!label.control && !(label.control instanceof HTMLInputElement && label.control.type === 'radio');
   }
 
   // Anything else that looks clickable, snapped the way the picker snaps a hovered leaf.
@@ -171,6 +179,7 @@
     // p:autoComplete searches per keystroke; wait for the pick or for the field to be left.
     if (target.closest('.ui-autocomplete')) {
       state.acDirty = target;
+      typed.set(target, target.value);
       return null;
     }
     const isPw = target.type === 'password' ||

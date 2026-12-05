@@ -26,6 +26,8 @@
   <button id="form:j_id_2m" type="button">Delete</button>
   <div id="card" style="cursor:pointer"><span id="cardText">Open</span></div>
   <p id="plainText">Just text</p>
+  <div id="form:cbMenu" class="ui-selectcheckboxmenu ui-widget"><label class="ui-selectcheckboxmenu-label" style="cursor:pointer">Choose</label></div>
+  <label id="plainLabel">Note</label>
 </form>
 <div id="form:salutation_panel" class="ui-selectonemenu-panel"><ul><li class="ui-selectonemenu-item" data-label="Mrs">Mrs</li></ul></div>
 <span id="form:zipCity_panel" class="ui-autocomplete-panel"><ul><li class="ui-autocomplete-item">8000 Zürich</li></ul></span>
@@ -117,6 +119,12 @@ test('p:autoComplete: type, leave, then pick after all', () => {
   s = st(); zip.value = 'x'; eq(I('focusout', zip, s), null, 'never typed into');
 });
 
+test('p:autoComplete: the widget clears the field before the pick', () => {
+  const s = st(); zip.value = 'Zur'; I('input', zip, s);
+  zip.value = '';
+  eq(I('click', zurichItem, s)?.step?.value, 'Zur', 'keeps the typed query');
+});
+
 test('p:selectBooleanCheckbox', () => {
   eq(I('click', chkBox, st()), { step: { action: 'click', selector: "[id$=':newsletter'] .ui-chkbox-box" } }, 'box click');
   eq(I('change', $('form:newsletter_input'), st()), null, 'hidden input change');
@@ -135,6 +143,13 @@ test('focus-only clicks, generic clicks, noise', () => {
   eq(I('click', country, st()), null, 'select');
   eq(I('click', $('cardText'), st()), { step: { action: 'click', selector: '#cardText' } }, 'pointer cursor');
   eq(I('click', $('plainText'), st()), null, 'plain text');
+});
+
+test('labels without a control', () => {
+  const cbLabel = document.querySelector('.ui-selectcheckboxmenu-label');
+  const r = I('click', cbLabel, st());
+  ok(r && r.step.action === 'click' && document.querySelector(r.step.selector)?.contains(cbLabel), 'interactive label records a click');
+  eq(I('click', $('plainLabel'), st()), null, 'plain label');
 });
 
 test('Enter', () => {
