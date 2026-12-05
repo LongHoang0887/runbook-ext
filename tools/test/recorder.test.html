@@ -29,7 +29,8 @@
   <div id="form:cbMenu" class="ui-selectcheckboxmenu ui-widget"><label class="ui-selectcheckboxmenu-label" style="cursor:pointer">Choose</label></div>
   <label id="plainLabel">Note</label>
 </form>
-<div id="form:salutation_panel" class="ui-selectonemenu-panel"><ul><li class="ui-selectonemenu-item" data-label="Mrs">Mrs</li></ul></div>
+<div id="form:salutation_panel" class="ui-selectonemenu-panel"><div class="ui-selectonemenu-filter-container"><input id="form:salutation_filter" class="ui-selectonemenu-filter" type="text"></div><ul><li class="ui-selectonemenu-item" data-label="Mrs">Mrs</li></ul></div>
+<div id="form:cbMenu_panel" class="ui-selectcheckboxmenu-panel"><div class="ui-selectcheckboxmenu-filter-container"><input id="form:cbMenu_filter" type="text"></div></div>
 <span id="form:zipCity_panel" class="ui-autocomplete-panel"><ul><li class="ui-autocomplete-item">8000 Zürich</li></ul></span>
 <pre id="out"></pre>
 <script src="harness.js"></script>
@@ -111,6 +112,11 @@ test('radios: box, label, and the native follow-up click on the input', () => {
 test('p:selectOneMenu', () => {
   eq(I('click', $('form:salutation_label'), st()), null, 'opening it');
   eq(I('click', mrsItem, st()), { step: { action: 'selectOne', selector: "[id$=':salutation']", label: 'Mrs' } }, 'picking an item');
+  // The panel is built lazily and filters on keyup, so a fill there could not replay.
+  $('form:salutation_filter').value = 'Mr';
+  eq(I('input', $('form:salutation_filter'), st()), null, 'typing into the filter');
+  $('form:cbMenu_filter').value = 'A';
+  eq(I('input', $('form:cbMenu_filter'), st()), null, 'typing into a p:selectCheckboxMenu filter');
 });
 
 test('p:autoComplete: type then pick', () => {
@@ -263,6 +269,21 @@ test('password fields revealed before they are typed into', async () => {
   eq(sent.at(-1)?.step?.value, 'CHANGE_ME', 'appeared after start, marked at the next action');
   late.remove();
   pw.type = 'password';
+  R().stop();
+});
+
+test('Esc keeps a half-typed autocomplete value, then stops', async () => {
+  R().start(0);
+  zip.value = 'Lau'; await R().handle('input', zip);
+  const n = sent.length;
+  await R().escapeKey();
+  eq(sent.slice(n), [
+    { type: 'runbook:recordStep', step: { action: 'type', selector: "[id$=':zipCity_input']", value: 'Lau' } },
+    { type: 'runbook:recordStop' },
+  ], 'type step stored before recordStop');
+  await R().escapeKey();
+  eq(sent.at(-1), { type: 'runbook:recordStop' }, 'nothing pending: only recordStop');
+  eq(sent.length, n + 3);
   R().stop();
 });
 

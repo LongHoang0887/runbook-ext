@@ -177,6 +177,9 @@
 
   function input(target, state) {
     if (!isTextField(target)) return null;
+    // A menu's filter field: its panel is built lazily and filters on keyup, so a `fill`
+    // would fail or do nothing on replay. The item click records the pick.
+    if (target.closest('.ui-selectonemenu-panel, .ui-selectcheckboxmenu-panel')) return null;
     // p:autoComplete searches per keystroke; wait for the pick or for the field to be left.
     if (target.closest('.ui-autocomplete')) {
       state.acDirty = target;
@@ -316,12 +319,19 @@
     if (state === session && res && res.ok === true) showCount(res.count);
   }
 
+  // Esc does not move focus, so a value half-typed into a p:autoComplete would never reach
+  // the focusout rule. Record it as leaving the field would, then end the session.
+  async function escapeKey() {
+    if (state?.acDirty) await handle('focusout', state.acDirty);
+    return send({ type: 'runbook:recordStop' });
+  }
+
   // Thin by design: trust check, our own bar, then the rules. Never prevents or stops the
   // event, so the page behaves exactly as it would without the recorder.
   function onEvent(e) {
     if (!e.isTrusted) return;
     if (e.type === 'keydown' && e.key === 'Escape') {
-      send({ type: 'runbook:recordStop' });
+      escapeKey();
       return;
     }
     const target = e.target;
@@ -367,7 +377,7 @@
   }
 
   window.__runbookRecorder = {
-    interpret, start, stop, handle,
+    interpret, start, stop, handle, escapeKey,
     get active() { return active; },
   };
 })();

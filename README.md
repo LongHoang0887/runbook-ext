@@ -118,6 +118,7 @@ Limits of the recorder:
 - A single-page-app route change is not a page load and records no wait. Add a `waitFor` on a node unique to the next view by hand (see [Angular and other single-page apps](#angular-and-other-single-page-apps)).
 - Ajax waits are not guessed. Where a step triggers an ajax re-render, add a `waitFor` (with `"visible": true` or `"gone": true`) before you replay. No `sleep` steps are recorded.
 - Date-picker popups, multi-select menus, file uploads and hover menus are not recognised. Clicks in them record as plain `click` steps or not at all; fix those steps by hand. Typing a date into the field itself records a `fill`.
+- Choosing a `p:autoComplete` suggestion or a `p:selectOneMenu` item with the keyboard (arrow keys and Enter) is not recorded as a pick, and the Enter can record a `pressKey` step instead. Use the mouse for those while recording.
 - After each page load there is a short gap before the bar comes back. Anything you do before it appears is not recorded, so wait for the bar.
 - One recording at a time, across all tabs. While a tab is recording, Pick and Run (from the editor or the popup) are refused on it, and Record is refused on a tab where a flow is running.
 - Passwords are stored as `CHANGE_ME`; put the test password in after recording. Every other value is stored exactly as typed, so the note below about real credentials and customer data applies to recordings too. Swap in `{{rand}}` or `{{today}}` where a value has to differ between runs.

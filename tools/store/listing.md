@@ -109,8 +109,6 @@ What it does not do
 
 Worth knowing before you install:
 
-• There is no recorder. You write the flows yourself. The picker does the fiddly part,
-  finding a selector that survives a redeploy, but the steps and their order are yours.
 • Top frame only. Elements inside an iframe or a shadow root are out of reach.
 • http and https pages only. It cannot run on chrome:// pages, the Web Store, or the pages of
   other extensions.
@@ -162,8 +160,11 @@ finished while the popup was closed. Local only; never transmitted.
 `scripting`
 ```
 Injects the step executor into the page the user is running a flow on. This is what performs
-the configured fill and click actions. The injected script is bundled with the extension;
-no remotely hosted code is ever loaded or executed.
+the configured fill and click actions. When the user records a flow from the options page, it
+injects the recorder into the recorded tab, which turns the user's clicks and typing there
+into flow steps. Both are injected together with a shared file of selector helpers. The
+injected scripts are bundled with the extension; no remotely hosted code is ever loaded or
+executed.
 ```
 
 `tabs`
@@ -183,8 +184,11 @@ configure their own internal applications, whose hostnames are not known to the 
 ahead of time, so a fixed list is not possible. The extension therefore requests NO host
 access at install time: access is requested at run time, for one specific origin, from a user
 gesture, the first time the user launches a flow on that origin. Access is used solely to
-locate the elements named by the user's own selectors and dispatch input to them; page
-content is never read, stored or transmitted.
+locate the elements named by the user's own selectors and dispatch input to them, and, while
+the user records a flow, to read the text of the elements the user clicks and the values the
+user types in the recorded tab. The recorded steps are kept in the extension's session storage
+until they are added to a flow, which the user then saves; values typed into password fields
+are stored as CHANGE_ME. Page content is never transmitted.
 ```
 
 **Data usage disclosures** — declare that the extension does *not* collect any of the listed

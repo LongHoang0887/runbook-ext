@@ -315,7 +315,7 @@
     model = parsed;
 
     // The flow it was started from, unless it was deleted or renamed meanwhile; then a new
-    // flow (in a new app, if the app is gone too) so the steps are never dropped.
+    // flow (in a new app only when no app is at that index) so the steps are never dropped.
     let app = model.apps[session.appIndex];
     let flow = app?.flows?.[session.flowIndex];
     let offset = 0;

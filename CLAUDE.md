@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Runbook is a Chrome Manifest V3 extension that replays multi-step form flows on configured web apps. It targets Axon Ivy / JSF / PrimeFaces process screens but works on any http/https page, Angular single-page apps included.
 
-There is **no build step, no bundler, no `package.json`, and no test framework**. The files ship as-is. Don't look for npm scripts.
+There is **no build step, no bundler, no `package.json`, and no npm test runner**. The files ship as-is. Don't look for npm scripts. Tests are HTML pages in `tools/test/` that load the real scripts with a stubbed `chrome`.
 
 The extension itself lives entirely under `src/` (manifest, scripts, pages, icons, seed config); everything else at the root is docs and tooling (`README.md`, `tools/`, `store-assets/`). The store package is `git archive --format=zip -o runbook-<version>.zip HEAD:src` — see `.gitattributes`.
 
@@ -17,13 +17,19 @@ The extension itself lives entirely under `src/` (manifest, scripts, pages, icon
 ```bash
 NODE=~/.asdf/installs/nodejs/22.22.0/bin/node
 
-# Only automated check available — run after editing any script
+# Syntax check — run after editing any script
 for f in src/background.js src/content.js src/selectors.js src/recorder.js src/popup.js src/options.js src/editor-highlight.js src/flow-editor.js; do
   $NODE --check "$f" || break
 done
 
 # Config files must stay valid JSON
 $NODE -e "JSON.parse(require('fs').readFileSync('src/config.sample.json','utf8'))"
+
+# Test pages: runs each tools/test/*.test.html in headless Chrome and prints `<name>: PASS n/n`
+# per page (FAIL plus the failed assertions otherwise). Needs the static server below on
+# 127.0.0.1:8099 and must run outside the sandbox.
+tools/test/run.sh
+tools/test/run.sh recorder   # one page: tools/test/recorder.test.html
 
 # Regenerate icons (concept 'b'; 'a' and 'c' are alternates kept in the script)
 python3 tools/icongen.py b src/icons
@@ -36,13 +42,13 @@ Both the http server and Chrome need to run **outside the sandbox** — binding 
 
 Loading and reloading is manual: `chrome://extensions` → **Load unpacked** → the `src` folder (the manifest lives there, not at the repo root); press the reload icon on the card after any edit.
 
-**Verification without a test runner.** The established pattern is to exercise the real code in a page rather than reimplement it: serve the repo over localhost, `fetch()` the script, and evaluate it with a stubbed `chrome` object — e.g. `new Function('chrome', src + '; return runPicker;')(stub)` — then drive it with synthetic events and assert. Copy-pasting logic into a test harness causes drift; don't.
+**Verification without an npm test runner.** The established pattern is to exercise the real code in a page rather than reimplement it: serve the repo over localhost, `fetch()` the script, and evaluate it with a stubbed `chrome` object — e.g. `new Function('chrome', src + '; return runPicker;')(stub)` — then drive it with synthetic events and assert. Copy-pasting logic into a test harness causes drift; don't. The pages in `tools/test/` do this through `harness.js`.
 
 **Two traps when iterating on UI:** loading `options.html` over `file://` serves *cached* `.js` files, and a `?v=` query on the HTML does not bust the script URLs — use the localhost server. And `options.js`/`popup.js` need `chrome.runtime`, so over `file://` the config never loads; seed the page by calling `setEditorValue(...)` yourself.
 
 ## Architecture
 
-Four surfaces talk over `chrome.runtime` messages, all prefixed `runbook:`:
+Five surfaces (options page, popup, background, content script, and the recorder in `recorder.js`) talk over `chrome.runtime` messages, all prefixed `runbook:`:
 
 | message | direction |
 |---|---|

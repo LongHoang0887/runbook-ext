@@ -144,10 +144,58 @@ test('stop', async () => {
   ok(updates.some((u) => u.tabId === 3 && u.props.active === true), 'focus goes back to the options tab');
   ok(calls.some((c) => c.target.tabId === 7 && c.func), 'tears the recorder down in the page');
   eq(await msg({ type: 'runbook:recordStep', step: b }, from7), { ok: false }, 'no steps after stop');
-  eq(await msg(start, fromOptions), { ok: true }, 'a done session does not block a new start');
+  eq((await msg(start, fromOptions)).ok, false, 'a done session with steps blocks a new start');
 });
 
 // ---- each from a clean stub ----
+
+test('replaceLast: an autoComplete pick replaces the type on its field', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  const zip = "[id$=':zip_input']";
+  await msg({ type: 'runbook:recordStep', step: { action: 'type', selector: zip, value: 'Zur' } }, from7);
+  const ac = { action: 'autoComplete', selector: zip, value: 'Zur', pick: '8000 Zurich' };
+  eq((await msg({ type: 'runbook:recordStep', step: ac, replaceLast: true }, from7)).count, 1, 'count unchanged');
+  eq((await rec()).steps, [ac], 'one step, the autoComplete');
+});
+
+test('replaceLast: other action pairs on one selector append', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  const s = "[id$=':a']";
+  await msg({ type: 'runbook:recordStep', step: { action: 'click', selector: s } }, from7);
+  await msg({ type: 'runbook:recordStep', step: { action: 'fill', selector: s, value: '1' }, replaceLast: true }, from7);
+  eq((await rec()).steps.map((x) => x.action), ['click', 'fill']);
+});
+
+test('replaceLast: a sturdier replacement clears the fragile mark', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  await msg({ type: 'runbook:recordStep', step: a, fragile: true }, from7);
+  eq((await rec()).fragile, [0]);
+  await msg({ type: 'runbook:recordStep', step: { ...a, value: '12' }, replaceLast: true }, from7);
+  eq((await rec()).steps.length, 1); eq((await rec()).fragile, []);
+});
+
+test('a finished recording with steps blocks a new start', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  await msg({ type: 'runbook:recordStep', step: a }, from7);
+  await msg({ type: 'runbook:recordStop' }, from7);
+  eq(await msg(start, fromOptions), {
+    ok: false,
+    error: 'A finished recording has not been added to its flow yet. Open the Editor tab, fix the JSON if needed, then record again.',
+  });
+  eq((await rec()).state, 'done'); eq((await rec()).steps, [a], 'steps kept');
+});
+
+test('a finished recording with no steps is overwritten', async () => {
+  await clean();
+  await msg(start, fromOptions);
+  await msg({ type: 'runbook:recordStop' }, from7);
+  eq(await msg(start, fromOptions), { ok: true });
+  eq((await rec()).state, 'recording'); eq((await rec()).steps, []);
+});
 
 test('no matching tab', async () => {
   await clean();

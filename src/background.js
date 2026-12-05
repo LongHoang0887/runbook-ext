@@ -488,9 +488,18 @@ async function recordStart(urlPatterns, appIndex, flowIndex, flowName, fromTabId
   // Checks, store and injection all hold the queue, so a page load that completes
   // meanwhile is handled after the recorder is in place and not injected twice.
   await withRecording(async (session) => {
-    // A `done` session is overwritten: the editor applies it within one event of `done`.
     if (session?.state === 'recording') {
       result = { ok: false, error: 'A recording is already in progress.' };
+      return;
+    }
+    // The editor removes a `done` session once it has added the steps. One that still holds
+    // steps was not added (its JSON did not parse, say), and a new start would drop them.
+    // A `done` session with no steps is overwritten.
+    if (session?.state === 'done' && session.steps?.length) {
+      result = {
+        ok: false,
+        error: 'A finished recording has not been added to its flow yet. Open the Editor tab, fix the JSON if needed, then record again.',
+      };
       return;
     }
     const target = await findAppTab(urlPatterns);
@@ -541,9 +550,14 @@ async function recordStep(msg, tabId) {
     if (s?.state !== 'recording' || s.tabId !== tabId) return;
     const steps = [...s.steps];
     const last = steps[steps.length - 1];
-    // The recorder asks to replace a field it is still typing into; only honour that when
-    // the stored last step really is that field, or a different step would be lost.
-    const replace = msg.replaceLast && last && last.action === msg.step.action && last.selector === msg.step.selector;
+    // The recorder asks to replace a field it is still typing into, or a p:autoComplete's
+    // `type` with the suggestion pick that followed it; only honour that when the stored last
+    // step really is that field, or a different step would be lost.
+    const replace =
+      msg.replaceLast &&
+      last &&
+      last.selector === msg.step.selector &&
+      (last.action === msg.step.action || (last.action === 'type' && msg.step.action === 'autoComplete'));
     const index = replace ? steps.length - 1 : steps.length;
     steps[index] = msg.step;
     const fragile = s.fragile.filter((i) => i !== index);
