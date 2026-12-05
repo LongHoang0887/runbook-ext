@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>running</title>
+</head>
+<body>
+<!-- Static PrimeFaces-shaped markup, one widget per row of the recorder's rule table -->
+<form id="form">
+  <input id="form:panel:firstName" type="text">
+  <input id="form:pw" type="password">
+  <input id="form:j_id_7" type="text">
+  <select id="form:country"><option value="CH">Switzerland</option><option value="VN">Vietnam</option></select>
+  <input id="form:acceptTerms" type="checkbox">
+  <table id="form:taxSel"><tr>
+    <td><div class="ui-radiobutton"><div class="ui-helper-hidden-accessible"><input type="radio" name="form:taxSel" id="form:taxSel:0"></div><div class="ui-radiobutton-box" id="rbBox0"></div></div></td>
+    <td><label for="form:taxSel:0">Yes</label></td>
+  </tr></table>
+  <input type="radio" name="form:j_id_9" id="form:j_id_9:0"><label for="form:j_id_9:0">Maybe</label>
+  <div id="form:salutation" class="ui-selectonemenu ui-widget"><label id="form:salutation_label">Select</label></div>
+  <span id="form:zipCity" class="ui-autocomplete"><input id="form:zipCity_input" type="text"></span>
+  <div id="form:newsletter" class="ui-chkbox ui-widget"><div class="ui-helper-hidden-accessible"><input type="checkbox" id="form:newsletter_input"></div><div class="ui-chkbox-box"></div></div>
+  <button id="form:nextButton" class="ui-button" type="button"><span class="ui-button-text">Next</span></button>
+  <button id="form:j_id_2j" class="ui-button" type="button"><span class="ui-icon"></span> <span class="ui-button-text">  Continue </span></button>
+  <button id="form:j_id_2k" type="button">Delete</button>
+  <button id="form:j_id_2m" type="button">Delete</button>
+  <div id="card" style="cursor:pointer"><span id="cardText">Open</span></div>
+  <p id="plainText">Just text</p>
+</form>
+<div id="form:salutation_panel" class="ui-selectonemenu-panel"><ul><li class="ui-selectonemenu-item" data-label="Mrs">Mrs</li></ul></div>
+<span id="form:zipCity_panel" class="ui-autocomplete-panel"><ul><li class="ui-autocomplete-item">8000 Zürich</li></ul></span>
+<pre id="out"></pre>
+<script src="harness.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const firstName = $('form:panel:firstName');
+const pw = $('form:pw');
+const jid7 = $('form:j_id_7');
+const country = $('form:country');
+const accept = $('form:acceptTerms');
+const yesLabel = document.querySelector("label[for='form:taxSel:0']");
+const autoLabel = document.querySelector("label[for='form:j_id_9:0']");
+const mrsItem = document.querySelector('li.ui-selectonemenu-item');
+const zip = $('form:zipCity_input');
+const zurichItem = document.querySelector('li.ui-autocomplete-item');
+const chkBox = document.querySelector('.ui-chkbox-box');
+const nextSpan = document.querySelector("[id='form:nextButton'] .ui-button-text");
+const continueSpan = document.querySelector("[id='form:j_id_2j'] .ui-button-text");
+
+const I = (type, el, state) => window.__runbookRecorder.interpret(type, el, state);
+const st = () => ({ last: null, acDirty: null, pw: new WeakSet() });
+
+test('load', async () => {
+  // The recorder is injected after selectors.js, so do the same here.
+  await load('selectors.js', {});
+  await load('recorder.js', {});
+  const first = window.__runbookRecorder;
+  ok(first && typeof first.interpret === 'function', 'defines interpret');
+  await load('recorder.js', {});
+  ok(window.__runbookRecorder === first, 'loading twice is a no-op');
+});
+
+test('text fields', () => {
+  const s = st(); firstName.value = 'Jane';
+  const r1 = I('input', firstName, s);
+  eq(r1, { step: { action: 'fill', selector: "[id$=':firstName']", value: 'Jane' } }, 'fill');
+  s.last = r1.step; firstName.value = 'Janet';
+  eq(I('input', firstName, s), { step: { action: 'fill', selector: "[id$=':firstName']", value: 'Janet' }, replaceLast: true }, 'later keystroke replaces');
+});
+
+test('password, including a show-password toggle', () => {
+  const s = st(); pw.value = 'secret';
+  eq(I('input', pw, s).step.value, 'CHANGE_ME', 'type=password');
+  pw.type = 'text'; pw.value = 'secret2';
+  eq(I('input', pw, s).step.value, 'CHANGE_ME', 'after the toggle');
+});
+
+test('fragile selector', () => {
+  jid7.value = 'x';
+  eq(I('input', jid7, st()), { step: { action: 'fill', selector: "[id='form:j_id_7']", value: 'x' }, fragile: true });
+});
+
+test('native select and checkbox', () => {
+  country.value = 'VN';
+  eq(I('change', country, st()), { step: { action: 'selectOne', selector: "[id$=':country']", label: 'Vietnam' } }, 'select');
+  accept.checked = true;  eq(I('change', accept, st()).step, { action: 'check', selector: "[id$=':acceptTerms']" }, 'check');
+  accept.checked = false; eq(I('change', accept, st()).step, { action: 'uncheck', selector: "[id$=':acceptTerms']" }, 'uncheck');
+});
+
+test('radios: box, label, and the native follow-up click on the input', () => {
+  const radio = { action: 'radioByLabel', group: 'taxSel', label: 'Yes' };
+  eq(I('click', $('rbBox0'), st()), { step: radio }, 'box');
+  eq(I('click', yesLabel, st()), { step: radio }, 'label');
+  const s = st(); s.last = radio; eq(I('click', $('form:taxSel:0'), s), null, 'follow-up click on the input');
+  const ra = I('click', autoLabel, st());
+  ok(ra.step.action === 'click' && ra.fragile === true && document.querySelector(ra.step.selector) === autoLabel, 'auto-generated group clicks the label');
+});
+
+test('p:selectOneMenu', () => {
+  eq(I('click', $('form:salutation_label'), st()), null, 'opening it');
+  eq(I('click', mrsItem, st()), { step: { action: 'selectOne', selector: "[id$=':salutation']", label: 'Mrs' } }, 'picking an item');
+});
+
+test('p:autoComplete: type then pick', () => {
+  const s = st(); zip.value = 'Zur';
+  eq(I('input', zip, s), null, 'typing records nothing'); ok(s.acDirty === zip, 'marks the input dirty');
+  const ac = { action: 'autoComplete', selector: "[id$=':zipCity_input']", value: 'Zur', pick: '8000 Zürich' };
+  eq(I('click', zurichItem, s), { step: ac }, 'pick'); ok(s.acDirty === null, 'clears dirty');
+});
+
+test('p:autoComplete: type, leave, then pick after all', () => {
+  let s = st(); zip.value = 'Bern'; I('input', zip, s);
+  const ty = I('focusout', zip, s);
+  eq(ty, { step: { action: 'type', selector: "[id$=':zipCity_input']", value: 'Bern' } }, 'leaving records type');
+  s.last = ty.step; eq(I('click', zurichItem, s).replaceLast, true, 'the pick replaces it');
+  s = st(); zip.value = ''; I('input', zip, s); eq(I('focusout', zip, s), null, 'left empty');
+  s = st(); zip.value = 'x'; eq(I('focusout', zip, s), null, 'never typed into');
+});
+
+test('p:selectBooleanCheckbox', () => {
+  eq(I('click', chkBox, st()), { step: { action: 'click', selector: "[id$=':newsletter'] .ui-chkbox-box" } }, 'box click');
+  eq(I('change', $('form:newsletter_input'), st()), null, 'hidden input change');
+});
+
+test('buttons', () => {
+  eq(I('click', nextSpan, st()), { step: { action: 'click', selector: "[id$=':nextButton']" } }, 'stable id');
+  const cbt = I('click', continueSpan, st());
+  eq(cbt, { step: { action: 'clickByText', text: 'Continue' } }, 'generated id, unique text');
+  ok(window.__runbookSel.findByText(null, cbt?.step?.text) === $('form:j_id_2j'), 'runner finds the same button');
+  eq(I('click', $('form:j_id_2k'), st()), { step: { action: 'click', selector: "[id='form:j_id_2k']" }, fragile: true }, 'generated id, shared text');
+});
+
+test('focus-only clicks, generic clicks, noise', () => {
+  eq(I('click', firstName, st()), null, 'text field');
+  eq(I('click', country, st()), null, 'select');
+  eq(I('click', $('cardText'), st()), { step: { action: 'click', selector: '#cardText' } }, 'pointer cursor');
+  eq(I('click', $('plainText'), st()), null, 'plain text');
+});
+
+test('Enter', () => {
+  eq(I('enter', firstName, st()), { step: { action: 'pressKey', selector: "[id$=':firstName']", key: 'Enter' } });
+});
+
+test('detached target', () => {
+  const gone = document.createElement('input'); eq(I('input', gone, st()), null);
+});
+
+report();
+</script>
+</body>
+</html>
