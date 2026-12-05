@@ -291,8 +291,17 @@
     document.documentElement.append(bar);
   }
 
+  // A show-password toggle turns the field into type=text before the author types, so a
+  // field first seen then would record its value. Marking every password field at start
+  // and on each action (the capture listener sees the toggle click before the page flips
+  // the type) keeps it CHANGE_ME.
+  function markPasswords() {
+    for (const el of document.querySelectorAll("input[type='password']")) state.pw.add(el);
+  }
+
   async function handle(type, target) {
     if (!active || inBar(target)) return;
+    markPasswords();
     const r = interpret(type, target, state);
     if (!r) return;
     const session = state;
@@ -340,6 +349,7 @@
     }
     active = true;
     state = { last: null, acDirty: null, pw: new WeakSet() };
+    markPasswords();
     typed = new WeakMap();
     drawBar(count);
     for (const t of TYPES) window.addEventListener(t, onEvent, true);

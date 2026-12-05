@@ -248,6 +248,24 @@ test('a new session starts clean', async () => {
   R().stop();
 });
 
+test('password fields revealed before they are typed into', async () => {
+  pw.type = 'password'; pw.value = '';
+  R().start(0);
+  pw.type = 'text'; pw.value = 'secret';
+  await R().handle('input', pw);
+  eq(sent.at(-1)?.step?.value, 'CHANGE_ME', 'on the page at start, never touched');
+  const late = document.createElement('input');
+  late.type = 'password'; late.id = 'form:latePw';
+  $('form').append(late);
+  await R().handle('click', $('plainText'));
+  late.type = 'text'; late.value = 'secret2';
+  await R().handle('input', late);
+  eq(sent.at(-1)?.step?.value, 'CHANGE_ME', 'appeared after start, marked at the next action');
+  late.remove();
+  pw.type = 'password';
+  R().stop();
+});
+
 test('orphaned recorder: sendMessage throws', async () => {
   R().start(0);
   stub.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
