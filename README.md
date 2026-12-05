@@ -84,6 +84,44 @@ String values may contain template tokens, resolved when the flow runs: `{{rand}
 
 Every element-based step auto-waits for its selector, so you rarely need explicit `waitFor` except after page transitions or slow ajax re-renders.
 
+## Recording a flow
+
+Instead of building a flow one Pick at a time, you can work through the app once while Runbook writes the steps. Open the app in a tab matching the app's URL patterns, choose the app and flow in the **Editor** tab, and press **● Record** next to **▶ Run**. The first time, Chrome asks for access to that origin, as it does for Pick. If several tabs match, Runbook records in the first one Chrome lists, the same tab Pick and Run use.
+
+The app tab comes forward with a small bar in its bottom-right corner: the step count, the last recorded step, and a **Stop** button. A `⚠` in front of the last step means its selector contains an auto-generated id, falls back to a structural path, or does not match exactly one element. Recording starts from the page the tab is on; no `goto` step is added. A full page load does not end the recording: Runbook adds a `waitForNavigation` step and draws the bar again on the new page, with the count carried over.
+
+To stop, press **Stop** in the bar, press Esc in the page, or press **■ Stop**, which takes the place of **● Record** in the editor while a recording runs. The page still receives that Esc, so close page dialogs some other way while recording.
+
+The options tab then comes forward and the recorded steps are appended to the end of the open flow. They are unsaved edits, like any other change in the editor: review them, then press **Save**. The closing message can name steps, e.g. `Check steps 4, 9: auto-generated selectors.` Those steps could only be pinned down by a `j_id` id or a structural path, which changes between deployments; replace their selectors by hand (Pick, a `[id$=':…']` selector, or `clickByText` / `radioByLabel`). The numbers count from the top of the flow.
+
+If the recorded tab is closed, or a page load goes to an origin Runbook has no access to, the recording ends there and the steps recorded so far are kept. Reloading or closing the options tab during a recording loses nothing either: the steps are added when the options page next opens. If the flow was deleted or renamed in the meantime, they go into a new flow called "Recorded flow" (in a new app called "Recorded app" if the app is gone too). Reloading the extension or restarting Chrome discards a recording that has not been added yet.
+
+| what you do | what is recorded |
+|---|---|
+| Type in a text field or textarea | One `fill` with the final value. While you keep typing in the same field the step is updated, not repeated. Clicking into a field records nothing |
+| Type in a password field (`type="password"`, an `autocomplete` value containing `password`, or one a show-password toggle switched to plain text) | `fill` with the value `CHANGE_ME` |
+| Choose an option in a native `<select>` | `selectOne` with the option's visible text as `label` |
+| Tick or untick a native checkbox | `check` or `uncheck` |
+| Choose a radio option (the input, its label, or the PrimeFaces box) | `radioByLabel` with the last segment of the group's `name` and the label text, when the group name is not auto-generated and that step finds the same label on replay. Otherwise a `click` on the label or the input |
+| Open a `p:selectOneMenu` and pick an item | One `selectOne` on the widget, e.g. `[id$=':country']` with `"label": "Vietnam"`. Opening the menu records nothing |
+| Type into a `p:autoComplete` and click a suggestion | One `autoComplete` with the typed text as `value` and the suggestion's text as `pick` |
+| Type into a `p:autoComplete` and leave it without picking | `type` with the text, if the field still holds any |
+| Click a `p:selectBooleanCheckbox` | `click` on `<widget selector> .ui-chkbox-box` |
+| Click a button or link | `click` when the element has a selector without an auto-generated id. For a button like `form:j_id_2j`, `clickByText` with its text (`Continue`) when no other visible button or link has the same text; failing that, a `click` on the auto-generated selector, flagged in the closing message |
+| Press Enter in an input | When the browser submits the form by clicking its default button, that click is the step, recorded as above. Otherwise `pressKey` with `Enter` on the input |
+| A full page load | `waitForNavigation`, once per load |
+| Click anything else that looks clickable (a `role`, `onclick` or `tabindex` attribute, a PrimeFaces widget class, a pointer cursor) | `click` |
+
+Limits of the recorder:
+
+- Clicks and typing inside iframes are not recorded. The runner cannot replay steps there either.
+- A single-page-app route change is not a page load and records no wait. Add a `waitFor` on a node unique to the next view by hand (see [Angular and other single-page apps](#angular-and-other-single-page-apps)).
+- Ajax waits are not guessed. Where a step triggers an ajax re-render, add a `waitFor` (with `"visible": true` or `"gone": true`) before you replay. No `sleep` steps are recorded.
+- Date-picker popups, multi-select menus, file uploads and hover menus are not recognised. Clicks in them record as plain `click` steps or not at all; fix those steps by hand. Typing a date into the field itself records a `fill`.
+- After each page load there is a short gap before the bar comes back. Anything you do before it appears is not recorded, so wait for the bar.
+- One recording at a time, across all tabs. While a tab is recording, Pick and Run (from the editor or the popup) are refused on it, and Record is refused on a tab where a flow is running.
+- Passwords are stored as `CHANGE_ME`; put the test password in after recording. Every other value is stored exactly as typed, so the note below about real credentials and customer data applies to recordings too. Swap in `{{rand}}` or `{{today}}` where a value has to differ between runs.
+
 ## Selector tips for Axon Ivy / JSF / PrimeFaces
 
 Ivy Html Dialogs render JSF component IDs like `form:panel:firstName`, and colons are special in CSS. Use attribute selectors instead of `#`:
@@ -129,6 +167,8 @@ and tooling only.
 - `src/options.html/js` — config editor (Editor + JSON tabs) with validation, import/export
 - `src/flow-editor.js` — the form editor: per-action field schema, add/remove/reorder steps
 - `src/editor-highlight.js` — JSON syntax colouring for the JSON tab
+- `src/selectors.js` — selector ranking and text/label matching, shared by the picker, the recorder and the step executor
+- `src/recorder.js` — step recorder injected into the app tab: turns clicks and typing into steps, draws the recording bar
 - `src/config.sample.json` — seed config (loaded on first run and via "Reset to sample")
 - `src/icons/` — toolbar and extension icons (16/32/48/128), generated by `tools/icongen.py`
 
