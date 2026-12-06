@@ -44,14 +44,18 @@ Setting up a flow
    filled in.
 2. Add a flow and build its steps in the editor: choose an action from a dropdown and fill in
    only the fields that action takes. No JSON knowledge needed.
-3. Use Pick next to any selector field instead of hunting through DevTools. Runbook brings
+3. Or press Record and work through the app once. Runbook writes one step per click, choice
+   and filled-in field, across page loads, and adds them to the flow when you stop. It knows
+   the PrimeFaces dropdowns, autocompletes, radios and checkboxes, stores password fields as
+   CHANGE_ME, and names the steps it could only pin to a generated id so you can tighten them.
+4. Use Pick next to any selector field instead of hunting through DevTools. Runbook brings
    the app tab forward, outlines whatever you hover, shows the selector it would write, and
    warns you when that selector matches more than one element. Arrow up and down walks the
    element tree when it snapped to the wrong node; click or Enter takes it, Esc cancels.
-4. Press Run while you are still editing, as often as you like. The flow runs in the open app
+5. Press Run while you are still editing, as often as you like. The flow runs in the open app
    tab as edited, saved or not, and the editor names each step as it executes — so a flow
    that breaks tells you which step broke and why.
-5. Save. From then on the flow is one click in the popup.
+6. Save. From then on the flow is one click in the popup.
 
 Flows are driven by the extension's background worker, so they keep going after the popup
 closes. Reopen it and it shows where the run got to, including the failing step and its error
@@ -83,8 +87,8 @@ What a flow can do
 
 The awkward parts it handles
 
-Click-recording autofill tends to fall apart on enterprise form frameworks. Runbook has
-specific handling for the usual traps:
+Generic autofill and naive click recording tend to fall apart on enterprise form frameworks.
+Runbook's runner and its recorder both handle the usual traps:
 
 • Generated ids. JSF ids like form:j_id_2j change between deployments, so clickByText and
   radioByLabel target visible text instead. Picked selectors prefer [id$=':lastSegment'], so
@@ -131,10 +135,10 @@ so a set of flows can live in your project repo and be shared with the team.
 All configuration is stored locally in your browser. Runbook does not collect, transmit or
 sell any data, and executes no remotely hosted code.
 
-Source and issue tracker: https://github.com/long-vo/meso.runbook
+Source and issue tracker: https://github.com/LongHoang0887/runbook-ext
 ```
 
-**Homepage / support URL:** https://github.com/long-vo/meso.runbook
+**Homepage / support URL:** https://github.com/LongHoang0887/runbook-ext
 
 ---
 
@@ -144,8 +148,10 @@ Source and issue tracker: https://github.com/long-vo/meso.runbook
 
 ```
 Runbook automates filling and stepping through multi-step forms on websites the user has
-explicitly configured. Every action it takes is defined by the user's own JSON configuration
-and is triggered by the user clicking a flow.
+explicitly configured. Every action it takes on a page is defined by the user's own flow
+configuration and starts with a click by the user: running a flow, picking an element, or
+recording a flow, which turns the user's own clicks and typing into steps of that
+configuration.
 ```
 
 **Permission justifications**
@@ -173,7 +179,9 @@ Reads tab URLs to decide which of the user's configured flows apply to the curre
 to find the already-open tab of a configured app when the user picks an element or runs a
 flow from the options page. Detects when a page has finished loading so a flow can continue
 across a navigation in a multi-page form, and navigates the tab when a flow's goto step opens
-the app's entry URL. URLs are matched locally against the user's own patterns; never stored
+the app's entry URL. When the user records a flow, it brings the recorded tab forward and,
+after each page load in that tab, injects the recorder again so the recording continues
+across a multi-page form. URLs are matched locally against the user's own patterns; never stored
 beyond the current operation or transmitted.
 ```
 
@@ -183,7 +191,8 @@ A flow can only run on a page if the extension can inject its step executor ther
 configure their own internal applications, whose hostnames are not known to the developer
 ahead of time, so a fixed list is not possible. The extension therefore requests NO host
 access at install time: access is requested at run time, for one specific origin, from a user
-gesture, the first time the user launches a flow on that origin. Access is used solely to
+gesture, the first time the user runs a flow, picks an element or starts a recording on that
+origin. Access is used solely to
 locate the elements named by the user's own selectors and dispatch input to them, and, while
 the user records a flow, to read the text of the elements the user clicks and the values the
 user types in the recorded tab. The recorded steps are kept in the extension's session storage
@@ -195,7 +204,7 @@ are stored as CHANGE_ME. Page content is never transmitted.
 categories. See `PRIVACY.md` for the reasoning: configuration values are authored and held
 locally by the user, and nothing leaves the device.
 
-**Privacy policy URL:** https://github.com/long-vo/meso.runbook/blob/main/PRIVACY.md
+**Privacy policy URL:** https://github.com/LongHoang0887/runbook-ext/blob/main/PRIVACY.md
 
 ---
 
@@ -214,6 +223,7 @@ Appropriate for an internal developer tool, and avoids competing on a very gener
 | Screenshot 1 | 1280×800 | `tools/store/shot1.html` → `store-assets/screenshot-1.png` |
 | Screenshot 2 | 1280×800 | `tools/store/shot2.html` → `store-assets/screenshot-2.png` |
 | Screenshot 3 | 1280×800 | `tools/store/shot3.html` → `store-assets/screenshot-3.png` |
+| Screenshot 4 | 1280×800 | `tools/store/shot4.html` → `store-assets/screenshot-4.png` (the recorder) |
 | Small promo tile | 440×280 | `tools/store/tile.html` → `store-assets/promo-tile-440x280.png` |
 | Marquee promo tile | 1400×560 | `tools/store/marquee.html` → `store-assets/marquee-1400x560.png` |
 
